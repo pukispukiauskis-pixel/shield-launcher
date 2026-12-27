@@ -1,0 +1,33 @@
+# Gradle & Android build artifacts
+.gradle/
+build/
+app/build/
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Local configuration & IDE
+local.properties
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Keystores & signing secrets (NEVER commit these!)
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+
+# Keep bundled asset at app/src/main/res/raw/background.gif without duplicating root copy
+/background.gif
+
+# Logs & temporary files
+*.log
+*.hprof
+.cxx/
+.externalNativeBuild/

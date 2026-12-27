@@ -1,0 +1,254 @@
+package com.shieldlauncher.tv.ui.components
+
+import android.graphics.drawable.Drawable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.core.graphics.drawable.toBitmap
+import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.ui.theme.ShieldColors
+
+@Composable
+fun AppTile(
+    app: AppInfo,
+    onLaunch: (AppInfo) -> Unit,
+    onLongPress: (AppInfo) -> Unit,
+    modifier: Modifier = Modifier,
+    focusScale: Float = 1.08f,
+    showLabelBelow: Boolean = true,
+    isReordering: Boolean = false,
+    onFocusedChanged: (Boolean) -> Unit = {},
+    onReorderMove: ((delta: Int) -> Unit)? = null,
+    onReorderConfirm: (() -> Unit)? = null,
+    onReorderCancel: (() -> Unit)? = null,
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val highlighted = isFocused || isReordering
+
+    val scale by animateFloatAsState(
+        targetValue = when {
+            isReordering -> focusScale + 0.03f
+            isFocused -> focusScale
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "tileScale",
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (highlighted) 20.dp else 3.dp,
+        label = "tileElevation",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isReordering -> ShieldColors.AmberBright
+            isFocused -> ShieldColors.AmberBorder
+            else -> ShieldColors.GlassBorder
+        },
+        label = "tileBorder",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (highlighted) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
+        label = "tileLabel",
+    )
+
+    val tileShape = RoundedCornerShape(15.dp)
+
+    Column(
+        modifier = modifier
+            .zIndex(if (highlighted) 3f else 0f)
+            .scale(scale),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .shadow(
+                    elevation = elevation,
+                    shape = tileShape,
+                    ambientColor = if (highlighted) ShieldColors.AmberGlow else Color.Black,
+                    spotColor = if (highlighted) ShieldColors.AmberGlow else Color.Black,
+                )
+                .clip(tileShape)
+                .background(ShieldColors.TileSurface)
+                .border(
+                    width = when {
+                        isReordering -> 2.8.dp
+                        isFocused -> 2.3.dp
+                        else -> 1.dp
+                    },
+                    color = borderColor,
+                    shape = tileShape,
+                )
+                .tvFocusableAction(
+                    onFocusChange = { focused ->
+                        isFocused = focused
+                        onFocusedChanged(focused)
+                    },
+                    onClick = { onLaunch(app) },
+                    onLongClick = { onLongPress(app) },
+                    isReordering = isReordering,
+                    onReorderMove = onReorderMove,
+                    onReorderConfirm = onReorderConfirm,
+                    onReorderCancel = onReorderCancel,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (app.banner != null) {
+                DrawableImage(
+                    drawable = app.banner,
+                    contentDescription = app.label,
+                    widthPx = 320,
+                    heightPx = 180,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                // Warm dark frosted fallback card for apps without a 16:9 TV banner
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF1F212B),
+                                    Color(0xFF121319),
+                                ),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (app.icon != null) {
+                        DrawableImage(
+                            drawable = app.icon,
+                            contentDescription = app.label,
+                            widthPx = 128,
+                            heightPx = 128,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(44.dp),
+                        )
+                    } else {
+                        Text(
+                            text = app.label.take(2).uppercase(),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ShieldColors.TextPrimary,
+                        )
+                    }
+                }
+            }
+
+            // Warm subtle glass sheen when focused
+            if (highlighted) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    ShieldColors.AmberBright.copy(alpha = 0.14f),
+                                    Color.Transparent,
+                                    ShieldColors.AmberPrimary.copy(alpha = 0.10f),
+                                ),
+                            ),
+                        ),
+                )
+            }
+
+            // Interactive reorder mode indicator overlay
+            if (isReordering) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xD91A1308))
+                        .border(1.dp, ShieldColors.AmberPrimary, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "◀  Perkelti  ▶",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ShieldColors.AmberBright,
+                    )
+                }
+            }
+        }
+
+        if (showLabelBelow) {
+            Spacer(modifier = Modifier.height(7.dp))
+            Text(
+                text = app.label,
+                fontSize = 12.sp,
+                fontWeight = if (highlighted) FontWeight.Medium else FontWeight.Normal,
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawableImage(
+    drawable: Drawable,
+    contentDescription: String,
+    widthPx: Int,
+    heightPx: Int,
+    contentScale: ContentScale,
+    modifier: Modifier = Modifier,
+) {
+    val imageBitmap = remember(drawable) {
+        drawable.toBitmap(width = widthPx, height = heightPx).asImageBitmap()
+    }
+    Image(
+        bitmap = imageBitmap,
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        modifier = modifier,
+    )
+}

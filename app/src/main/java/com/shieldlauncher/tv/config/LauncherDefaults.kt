@@ -1,0 +1,26 @@
+package com.shieldlauncher.tv.config
+
+import com.shieldlauncher.tv.BuildConfig
+
+object LauncherDefaults {
+    const val DOCK_SLOTS: Int = 6
+
+    const val GITHUB_OWNER: String = BuildConfig.GITHUB_OWNER
+    const val GITHUB_REPO: String = BuildConfig.GITHUB_REPO
+
+    // Pasvalys, Lithuania (free Open-Meteo API, no API key required)
+    const val WEATHER_CITY_NAME: String = "Pasvalys"
+    const val WEATHER_LATITUDE: Double = 56.0604
+    const val WEATHER_LONGITUDE: Double = 24.4036
+}
+
+enum class BackgroundMode {
+    DEFAULT_GIF,
+    PURE_BLACK,
+    CUSTOM_URI,
+}
+
+data class BackgroundSelection(
+    val mode: BackgroundMode,
+    val customUri: String? = null,
+)

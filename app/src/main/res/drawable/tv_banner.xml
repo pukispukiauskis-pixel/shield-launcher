@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <path
+        android:fillColor="#0B0F19"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <path
+        android:fillColor="#162033"
+        android:pathData="M0,0 L320,0 L320,90 Q160,130 0,90 Z" />
+
+    <!-- Minimalist Shield emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M160,42 L192,54 L192,86 C192,108 178,125 160,134 C142,125 128,108 128,86 L128,54 Z"
+        android:strokeWidth="4.5"
+        android:strokeColor="#E8EEF8"
+        android:strokeLineJoin="round" />
+
+    <path
+        android:fillColor="#60A5FA"
+        android:fillAlpha="0.22"
+        android:pathData="M160,48 L186,58 L186,86 C186,104 174,119 160,127 C146,119 134,104 134,86 L134,58 Z" />
+
+    <path
+        android:fillColor="#E8EEF8"
+        android:pathData="M156,74 L172,88 L156,102 Z" />
+</vector>

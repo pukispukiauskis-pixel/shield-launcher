@@ -1,0 +1,340 @@
+package com.shieldlauncher.tv
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.shieldlauncher.tv.config.BackgroundMode
+import com.shieldlauncher.tv.config.BackgroundSelection
+import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.data.InstalledAppsRepository
+import com.shieldlauncher.tv.data.LauncherPreferences
+import com.shieldlauncher.tv.data.NetworkMonitor
+import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.WeatherInfo
+import com.shieldlauncher.tv.data.WeatherRepository
+import com.shieldlauncher.tv.ui.LauncherScreen
+import com.shieldlauncher.tv.ui.ReorderSession
+import com.shieldlauncher.tv.ui.theme.ShieldLauncherTheme
+import com.shieldlauncher.tv.update.UpdateManager
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var appsRepository: InstalledAppsRepository
+    private lateinit var preferences: LauncherPreferences
+    private lateinit var updateManager: UpdateManager
+    private lateinit var weatherRepository: WeatherRepository
+    private lateinit var networkMonitor: NetworkMonitor
+
+    private var allInstalledApps by mutableStateOf<List<AppInfo>>(emptyList())
+    private var dockApps by mutableStateOf<List<AppInfo>>(emptyList())
+    private var gridApps by mutableStateOf<List<AppInfo>>(emptyList())
+    private var hiddenApps by mutableStateOf<List<AppInfo>>(emptyList())
+    private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_GIF))
+    private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
+    private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
+
+    // Interactive Reorder Mode state ("Perkelti")
+    private var reorderSession by mutableStateOf<ReorderSession?>(null)
+    private var reorderOriginalDock: List<AppInfo>? = null
+    private var reorderOriginalGrid: List<AppInfo>? = null
+
+    private val backgroundDocumentPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val selection = BackgroundSelection(
+                mode = BackgroundMode.CUSTOM_URI,
+                customUri = uri.toString(),
+            )
+            preferences.setBackgroundSelection(selection)
+            backgroundSelection = selection
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        appsRepository = InstalledAppsRepository(applicationContext)
+        preferences = LauncherPreferences(applicationContext)
+        updateManager = UpdateManager(applicationContext)
+        weatherRepository = WeatherRepository()
+        networkMonitor = NetworkMonitor(applicationContext)
+
+        backgroundSelection = preferences.getBackgroundSelection()
+
+        refreshApps()
+        observeInstalledApps()
+        observeNetwork()
+        startWeatherRefreshLoop()
+
+        // Silently check latest GitHub Release on launch
+        lifecycleScope.launch {
+            updateManager.checkForUpdates(silentOnFailure = true)
+        }
+
+        setContent {
+            val updateState by updateManager.state.collectAsState()
+
+            ShieldLauncherTheme {
+                LauncherScreen(
+                    backgroundSelection = backgroundSelection,
+                    weather = weatherInfo,
+                    networkStatus = networkStatus,
+                    dockApps = dockApps,
+                    gridApps = gridApps,
+                    hiddenApps = hiddenApps,
+                    updateState = updateState,
+                    reorderSession = reorderSession,
+                    onStartReorder = ::startReorderMode,
+                    onReorderMove = ::moveReorderingApp,
+                    onReorderConfirm = ::confirmReorderMode,
+                    onReorderCancel = ::cancelReorderMode,
+                    onLaunchApp = ::launchApp,
+                    onTogglePin = ::togglePinApp,
+                    onHideApp = ::hideApp,
+                    onRestoreHiddenApp = ::restoreHiddenApp,
+                    onRestoreAllHiddenApps = ::restoreAllHiddenApps,
+                    onUninstallApp = ::uninstallApp,
+                    onOpenAppInfo = ::openAppInfo,
+                    onSelectDefaultGif = { selectBackground(BackgroundSelection(BackgroundMode.DEFAULT_GIF)) },
+                    onSelectPureBlack = { selectBackground(BackgroundSelection(BackgroundMode.PURE_BLACK)) },
+                    onPickBackgroundFromStorage = ::launchBackgroundPicker,
+                    onOpenNetworkSettings = ::openNetworkSettings,
+                    onOpenSystemSettings = ::openSystemSettings,
+                    onCheckUpdates = {
+                        lifecycleScope.launch {
+                            updateManager.checkForUpdates(silentOnFailure = false)
+                        }
+                    },
+                    onInstallUpdate = { release ->
+                        lifecycleScope.launch {
+                            updateManager.downloadAndInstall(release)
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateManager.resumePendingInstallIfPermitted()
+    }
+
+    private fun refreshApps() {
+        lifecycleScope.launch {
+            val loaded = appsRepository.loadInstalledApps()
+            allInstalledApps = loaded
+            recomputeAppLists()
+        }
+    }
+
+    private fun recomputeAppLists() {
+        val resolvedDock = preferences.resolveDockApps(allInstalledApps)
+        dockApps = resolvedDock
+        gridApps = preferences.resolveGridApps(allInstalledApps, resolvedDock)
+        hiddenApps = preferences.resolveHiddenApps(allInstalledApps)
+    }
+
+    private fun observeInstalledApps() {
+        lifecycleScope.launch {
+            appsRepository.observePackageChanges().collect {
+                refreshApps()
+            }
+        }
+    }
+
+    private fun observeNetwork() {
+        lifecycleScope.launch {
+            networkMonitor.observeStatus().collect { status ->
+                val wasOffline = networkStatus == NetworkStatus.OFFLINE
+                networkStatus = status
+                if (wasOffline && status != NetworkStatus.OFFLINE) {
+                    weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
+                }
+            }
+        }
+    }
+
+    private fun startWeatherRefreshLoop() {
+        lifecycleScope.launch {
+            while (isActive) {
+                weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
+                delay(30 * 60 * 1000L) // Refresh Pasvalys weather every 30 minutes
+            }
+        }
+    }
+
+    // --- Interactive Reorder Mode ("Perkelti") ---
+
+    private fun startReorderMode(app: AppInfo, isInDock: Boolean) {
+        reorderOriginalDock = dockApps
+        reorderOriginalGrid = gridApps
+        reorderSession = ReorderSession(
+            packageName = app.packageName,
+            label = app.label,
+            isInDock = isInDock,
+        )
+    }
+
+    private fun moveReorderingApp(delta: Int) {
+        val session = reorderSession ?: return
+        if (session.isInDock) {
+            val list = dockApps.toMutableList()
+            val index = list.indexOfFirst { it.packageName == session.packageName }
+            if (index == -1) return
+            val target = (index + delta).coerceIn(0, list.lastIndex)
+            if (target == index) return
+            val item = list.removeAt(index)
+            list.add(target, item)
+            dockApps = list
+        } else {
+            val list = gridApps.toMutableList()
+            val index = list.indexOfFirst { it.packageName == session.packageName }
+            if (index == -1) return
+            val target = (index + delta).coerceIn(0, list.lastIndex)
+            if (target == index) return
+            val item = list.removeAt(index)
+            list.add(target, item)
+            gridApps = list
+        }
+    }
+
+    private fun confirmReorderMode() {
+        val session = reorderSession ?: return
+        if (session.isInDock) {
+            preferences.savePinnedPackages(dockApps.map { it.packageName })
+        } else {
+            preferences.saveGridOrderPackages(gridApps.map { it.packageName })
+        }
+        reorderSession = null
+        reorderOriginalDock = null
+        reorderOriginalGrid = null
+    }
+
+    private fun cancelReorderMode() {
+        reorderOriginalDock?.let { dockApps = it }
+        reorderOriginalGrid?.let { gridApps = it }
+        reorderSession = null
+        reorderOriginalDock = null
+        reorderOriginalGrid = null
+    }
+
+    // --- App actions ---
+
+    private fun launchApp(app: AppInfo) {
+        runCatching {
+            startActivity(app.launchIntent)
+        }.onFailure {
+            Toast.makeText(this, "Nepavyko paleisti ${app.label}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun togglePinApp(app: AppInfo) {
+        val isPinned = dockApps.any { it.packageName == app.packageName }
+        if (isPinned) {
+            preferences.unpinFromDock(app.packageName, dockApps)
+        } else {
+            preferences.pinToDock(app.packageName, dockApps)
+        }
+        recomputeAppLists()
+    }
+
+    private fun hideApp(app: AppInfo) {
+        if (dockApps.any { it.packageName == app.packageName }) {
+            preferences.unpinFromDock(app.packageName, dockApps)
+        }
+        preferences.hidePackage(app.packageName)
+        recomputeAppLists()
+    }
+
+    private fun restoreHiddenApp(app: AppInfo) {
+        preferences.unhidePackage(app.packageName)
+        recomputeAppLists()
+    }
+
+    private fun restoreAllHiddenApps() {
+        preferences.clearHiddenPackages()
+        recomputeAppLists()
+    }
+
+    private fun uninstallApp(app: AppInfo) {
+        val intent = Intent(
+            Intent.ACTION_DELETE,
+            Uri.parse("package:${app.packageName}"),
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            startActivity(intent)
+        }.onFailure {
+            Toast.makeText(this, "Nepavyko atidaryti šalinimo lango", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openAppInfo(app: AppInfo) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${app.packageName}"),
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    // --- Background & system settings ---
+
+    private fun selectBackground(selection: BackgroundSelection) {
+        preferences.setBackgroundSelection(selection)
+        backgroundSelection = selection
+    }
+
+    private fun launchBackgroundPicker() {
+        runCatching {
+            backgroundDocumentPicker.launch(arrayOf("image/*"))
+        }.onFailure {
+            Toast.makeText(
+                this,
+                "Nerasta failų naršyklė paveikslėlio pasirinkimui",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    private fun openNetworkSettings() {
+        val wifiIntent = Intent(Settings.ACTION_WIFI_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            startActivity(wifiIntent)
+        }.onFailure {
+            openSystemSettings()
+        }
+    }
+
+    private fun openSystemSettings() {
+        val intent = Intent(Settings.ACTION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { startActivity(intent) }
+    }
+}
