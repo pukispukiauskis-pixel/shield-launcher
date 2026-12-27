@@ -34,7 +34,7 @@ import kotlinx.coroutines.withContext
 /**
  * Full-screen native ImageDecoder / AnimatedImageDrawable background (minSdk 28).
  * - Smoothly loops animated GIFs with low memory footprint (clamped to 1080p target size).
- * - Automatically pauses AnimatedImageDrawable when the launcher goes to background and resumes on foreground.
+ * - Starts animation only after attachment to ImageView, and automatically pauses/resumes on lifecycle events.
  * - Overlays top and bottom dark vignette gradients for crisp text and tile legibility.
  */
 @Composable
@@ -48,7 +48,6 @@ fun WallpaperBackground(
     var decodedDrawable by remember { mutableStateOf<Drawable?>(null) }
 
     LaunchedEffect(selection) {
-        // Stop previous animated drawable before swapping
         (decodedDrawable as? AnimatedImageDrawable)?.stop()
 
         if (selection.mode == BackgroundMode.PURE_BLACK) {
@@ -59,14 +58,10 @@ fun WallpaperBackground(
         val loaded = withContext(Dispatchers.IO) {
             decodeNativeBackground(context, selection)
         }
-        decodedDrawable = loaded
-
         if (loaded is AnimatedImageDrawable) {
             loaded.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                loaded.start()
-            }
         }
+        decodedDrawable = loaded
     }
 
     // Automatically pause GIF when launcher goes to background and resume on foreground
@@ -107,8 +102,19 @@ fun WallpaperBackground(
                 },
                 update = { imageView ->
                     if (imageView.drawable !== currentDrawable) {
+                        (imageView.drawable as? AnimatedImageDrawable)?.stop()
                         imageView.setImageDrawable(currentDrawable)
                     }
+                    if (currentDrawable is AnimatedImageDrawable &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        !currentDrawable.isRunning
+                    ) {
+                        currentDrawable.start()
+                    }
+                },
+                onRelease = { imageView ->
+                    (imageView.drawable as? AnimatedImageDrawable)?.stop()
+                    imageView.setImageDrawable(null)
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -120,11 +126,11 @@ fun WallpaperBackground(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.00f to Color(0xB805060A),
-                                0.24f to Color(0x3D05060A),
+                                0.00f to Color(0xBD05060A),
+                                0.24f to Color(0x4205060A),
                                 0.50f to Color(0x1405060A),
-                                0.74f to Color(0x6605060A),
-                                1.00f to Color(0xCC05060A),
+                                0.74f to Color(0x6B05060A),
+                                1.00f to Color(0xCF05060A),
                             ),
                         ),
                     ),

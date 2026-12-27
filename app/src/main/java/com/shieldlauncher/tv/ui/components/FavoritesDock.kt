@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,6 +45,7 @@ fun FavoritesDock(
     focusedDockApp: AppInfo?,
     reorderingPackage: String?,
     reorderingLabel: String?,
+    topBarFocusRequester: FocusRequester,
     focusRequesterFor: (String) -> FocusRequester,
     onDockAppFocused: (AppInfo?) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
@@ -137,31 +140,36 @@ fun FavoritesDock(
                 for (index in 0 until LauncherDefaults.DOCK_SLOTS) {
                     val app = dockApps.getOrNull(index)
                     if (app != null) {
-                        val isMovingThis = reorderingPackage == app.packageName
-                        AppTile(
-                            app = app,
-                            onLaunch = onLaunchApp,
-                            onLongPress = onAppOptions,
-                            focusScale = 1.09f,
-                            showLabelBelow = false,
-                            isReordering = isMovingThis,
-                            onFocusedChanged = { focused ->
-                                if (focused) {
-                                    onDockAppFocused(app)
-                                } else if (focusedDockApp?.packageName == app.packageName) {
-                                    onDockAppFocused(null)
-                                }
-                            },
-                            onReorderMove = { delta ->
-                                // Dock is a single row: only left/right swaps apply
-                                if (delta == -1 || delta == 1) onReorderMove(delta)
-                            },
-                            onReorderConfirm = onReorderConfirm,
-                            onReorderCancel = onReorderCancel,
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(focusRequesterFor(app.packageName)),
-                        )
+                        key(app.packageName) {
+                            val isMovingThis = reorderingPackage == app.packageName
+                            AppTile(
+                                app = app,
+                                onLaunch = onLaunchApp,
+                                onLongPress = onAppOptions,
+                                focusScale = 1.09f,
+                                showLabelBelow = false,
+                                isReordering = isMovingThis,
+                                onFocusedChanged = { focused ->
+                                    if (focused) {
+                                        onDockAppFocused(app)
+                                    } else if (focusedDockApp?.packageName == app.packageName) {
+                                        onDockAppFocused(null)
+                                    }
+                                },
+                                onReorderMove = { delta ->
+                                    // Dock is a single row: only left/right swaps apply
+                                    if (delta == -1 || delta == 1) onReorderMove(delta)
+                                },
+                                onReorderConfirm = onReorderConfirm,
+                                onReorderCancel = onReorderCancel,
+                                modifier = Modifier.weight(1f),
+                                focusModifier = Modifier
+                                    .focusRequester(focusRequesterFor(app.packageName))
+                                    .focusProperties {
+                                        up = topBarFocusRequester
+                                    },
+                            )
+                        }
                     } else {
                         EmptyDockSlot(modifier = Modifier.weight(1f))
                     }

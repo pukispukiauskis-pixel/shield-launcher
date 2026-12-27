@@ -12,7 +12,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
@@ -177,9 +179,11 @@ class MainActivity : ComponentActivity() {
 
     private fun startWeatherRefreshLoop() {
         lifecycleScope.launch {
-            while (isActive) {
-                weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
-                delay(30 * 60 * 1000L) // Refresh Pasvalys weather every 30 minutes
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
+                    delay(30 * 60 * 1000L) // Refresh Pasvalys weather every 30 minutes while active
+                }
             }
         }
     }

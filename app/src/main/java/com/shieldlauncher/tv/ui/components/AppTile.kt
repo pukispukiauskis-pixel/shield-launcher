@@ -1,6 +1,5 @@
 package com.shieldlauncher.tv.ui.components
 
-import android.graphics.drawable.Drawable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -32,7 +31,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,7 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.core.graphics.drawable.toBitmap
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 
@@ -50,6 +47,7 @@ fun AppTile(
     onLaunch: (AppInfo) -> Unit,
     onLongPress: (AppInfo) -> Unit,
     modifier: Modifier = Modifier,
+    focusModifier: Modifier = Modifier,
     focusScale: Float = 1.08f,
     showLabelBelow: Boolean = true,
     isReordering: Boolean = false,
@@ -119,6 +117,7 @@ fun AppTile(
                     color = borderColor,
                     shape = tileShape,
                 )
+                .then(focusModifier)
                 .tvFocusableAction(
                     onFocusChange = { focused ->
                         isFocused = focused
@@ -133,12 +132,10 @@ fun AppTile(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (app.banner != null) {
-                DrawableImage(
-                    drawable = app.banner,
+            if (app.bannerBitmap != null) {
+                Image(
+                    bitmap = app.bannerBitmap,
                     contentDescription = app.label,
-                    widthPx = 320,
-                    heightPx = 180,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -157,12 +154,10 @@ fun AppTile(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (app.icon != null) {
-                        DrawableImage(
-                            drawable = app.icon,
+                    if (app.iconBitmap != null) {
+                        Image(
+                            bitmap = app.iconBitmap,
                             contentDescription = app.label,
-                            widthPx = 128,
-                            heightPx = 128,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.size(44.dp),
                         )
@@ -231,24 +226,4 @@ fun AppTile(
             )
         }
     }
-}
-
-@Composable
-private fun DrawableImage(
-    drawable: Drawable,
-    contentDescription: String,
-    widthPx: Int,
-    heightPx: Int,
-    contentScale: ContentScale,
-    modifier: Modifier = Modifier,
-) {
-    val imageBitmap = remember(drawable) {
-        drawable.toBitmap(width = widthPx, height = heightPx).asImageBitmap()
-    }
-    Image(
-        bitmap = imageBitmap,
-        contentDescription = contentDescription,
-        contentScale = contentScale,
-        modifier = modifier,
-    )
 }

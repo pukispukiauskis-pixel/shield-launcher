@@ -14,13 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.shieldlauncher.tv.BuildConfig
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
@@ -42,6 +44,10 @@ import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
+
+private val TvDialogProperties = DialogProperties(
+    usePlatformDefaultWidth = false,
+)
 
 @Composable
 fun AppOptionsDialog(
@@ -60,7 +66,10 @@ fun AppOptionsDialog(
         runCatching { firstFocus.requestFocus() }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
         GlassModalSurface(
             title = app.label,
             subtitle = app.packageName,
@@ -74,7 +83,7 @@ fun AppOptionsDialog(
                         onDismiss()
                         onStartMove()
                     },
-                    modifier = Modifier.focusRequester(firstFocus),
+                    focusModifier = Modifier.focusRequester(firstFocus),
                 )
             }
 
@@ -89,7 +98,7 @@ fun AppOptionsDialog(
                     onDismiss()
                     onTogglePin()
                 },
-                modifier = if (!canMove) Modifier.focusRequester(firstFocus) else Modifier,
+                focusModifier = if (!canMove) Modifier.focusRequester(firstFocus) else Modifier,
             )
 
             ModalActionRow(
@@ -152,7 +161,10 @@ fun LauncherSettingsDialog(
         BackgroundMode.CUSTOM_URI -> "Pasirinktas iš saugyklos"
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
         GlassModalSurface(
             title = "Nustatymai",
             subtitle = "Shield Launcher v${BuildConfig.VERSION_NAME}",
@@ -164,7 +176,7 @@ fun LauncherSettingsDialog(
                     onDismiss()
                     onOpenBackgroundPicker()
                 },
-                modifier = Modifier.focusRequester(firstFocus),
+                focusModifier = Modifier.focusRequester(firstFocus),
             )
 
             ModalActionRow(
@@ -185,6 +197,18 @@ fun LauncherSettingsDialog(
                     ModalActionRow(
                         label = "Atnaujinti į ${updateState.release.tagName}",
                         detail = "Rasta nauja versija GitHub",
+                        accent = true,
+                        onClick = {
+                            onDismiss()
+                            onInstallUpdate(updateState.release)
+                        },
+                    )
+                }
+
+                is UpdateUiState.NeedsInstallPermission -> {
+                    ModalActionRow(
+                        label = "Leisti diegimą (${updateState.release.tagName})",
+                        detail = "Atidaryti nežinomų programų leidimą ir tęsti",
                         accent = true,
                         onClick = {
                             onDismiss()
@@ -245,14 +269,12 @@ fun LauncherSettingsDialog(
                 },
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Patarimas: ilgai paspauskite OK ant bet kurios programėlės, kad ją perkeltumėte, prisegtumėte ar paslėptumėte.",
+                text = "Patarimas: ilgai paspauskite OK ant programėlės, kad ją perkeltumėte, prisegtumėte ar paslėptumėte.",
                 fontSize = 11.sp,
                 color = ShieldColors.TextMuted,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             )
-            Spacer(modifier = Modifier.height(4.dp))
 
             ModalActionRow(
                 label = "Uždaryti",
@@ -275,7 +297,10 @@ fun BackgroundPickerDialog(
         runCatching { firstFocus.requestFocus() }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
         GlassModalSurface(
             title = "Pasirinkti foną",
             subtitle = "Animuotas GIF pauzuojamas automatiškai išėjus iš paleidyklės",
@@ -288,7 +313,7 @@ fun BackgroundPickerDialog(
                     onSelectDefaultGif()
                     onDismiss()
                 },
-                modifier = Modifier.focusRequester(firstFocus),
+                focusModifier = Modifier.focusRequester(firstFocus),
             )
 
             ModalActionRow(
@@ -330,12 +355,18 @@ fun HiddenAppsDialog(
     onRestoreAll: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        runCatching { firstFocus.requestFocus() }
+    val firstItemFocus = remember { FocusRequester() }
+    val closeFocus = remember { FocusRequester() }
+
+    LaunchedEffect(hiddenApps.isEmpty(), hiddenApps.firstOrNull()?.packageName) {
+        val target = if (hiddenApps.isEmpty()) closeFocus else firstItemFocus
+        runCatching { target.requestFocus() }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
         GlassModalSurface(
             title = "Paslėptos programėlės",
             subtitle = if (hiddenApps.isEmpty()) {
@@ -344,42 +375,36 @@ fun HiddenAppsDialog(
                 "Paspauskite OK ant programėlės, kad ją atkurtumėte"
             },
         ) {
-            if (hiddenApps.isNotEmpty()) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(
-                        items = hiddenApps,
-                        key = { _, app -> app.packageName },
-                    ) { index, app ->
-                        ModalActionRow(
-                            label = app.label,
-                            detail = "Atkurti paleidyklėje",
-                            onClick = { onRestoreApp(app) },
-                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        )
-                    }
-                }
-
-                if (hiddenApps.size > 1) {
+            hiddenApps.forEachIndexed { index, app ->
+                key(app.packageName) {
                     ModalActionRow(
-                        label = "Atkurti visas (${hiddenApps.size})",
-                        accent = true,
-                        onClick = {
-                            onRestoreAll()
-                            onDismiss()
+                        label = app.label,
+                        detail = "Atkurti paleidyklėje",
+                        onClick = { onRestoreApp(app) },
+                        focusModifier = if (index == 0) {
+                            Modifier.focusRequester(firstItemFocus)
+                        } else {
+                            Modifier
                         },
                     )
                 }
             }
 
+            if (hiddenApps.size > 1) {
+                ModalActionRow(
+                    label = "Atkurti visas (${hiddenApps.size})",
+                    accent = true,
+                    onClick = {
+                        onRestoreAll()
+                        onDismiss()
+                    },
+                )
+            }
+
             ModalActionRow(
                 label = "Uždaryti",
                 onClick = onDismiss,
-                modifier = if (hiddenApps.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                focusModifier = Modifier.focusRequester(closeFocus),
             )
         }
     }
@@ -391,25 +416,27 @@ private fun GlassModalSurface(
     subtitle: String,
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(horizontal = 32.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 360.dp, max = 480.dp)
+                .widthIn(min = 380.dp, max = 500.dp)
+                .heightIn(max = 500.dp)
                 .clip(shape)
                 .background(ShieldColors.ModalGlass)
                 .border(1.dp, ShieldColors.GlassBorder, shape)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
             Text(
                 text = title,
-                fontSize = 20.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Medium,
                 color = ShieldColors.TextPrimary,
             )
@@ -418,7 +445,7 @@ private fun GlassModalSurface(
                 fontSize = 12.sp,
                 color = ShieldColors.TextMuted,
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             content()
         }
     }
@@ -429,6 +456,7 @@ private fun ModalActionRow(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    focusModifier: Modifier = Modifier,
     detail: String? = null,
     accent: Boolean = false,
     destructive: Boolean = false,
@@ -452,7 +480,7 @@ private fun ModalActionRow(
         },
         label = "modalRowBorder",
     )
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Row(
         modifier = modifier
@@ -460,11 +488,12 @@ private fun ModalActionRow(
             .clip(shape)
             .background(bgColor)
             .border(1.5.dp, borderColor, shape)
+            .then(focusModifier)
             .tvFocusableAction(
                 onFocusChange = { isFocused = it },
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = 15.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -479,7 +508,7 @@ private fun ModalActionRow(
                 },
             )
             if (!detail.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = detail,
                     fontSize = 11.sp,

@@ -7,8 +7,10 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
-import android.graphics.drawable.Drawable
 import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -104,15 +106,22 @@ class InstalledAppsRepository(
             ?.takeIf { it.isNotEmpty() }
             ?: packageName
 
-        val banner: Drawable? = runCatching {
-            activityInfo.loadBanner(packageManager)
+        // Pre-decode banners and icons off the main UI thread for smooth 60fps TV scrolling
+        val bannerBitmap: ImageBitmap? = runCatching {
+            val drawable = activityInfo.loadBanner(packageManager)
                 ?: packageManager.getApplicationBanner(packageName)
+            drawable?.toBitmap(width = 320, height = 180)?.asImageBitmap()
         }.getOrNull()
 
-        val icon: Drawable? = runCatching {
-            resolveInfo.loadIcon(packageManager)
-                ?: packageManager.getApplicationIcon(packageName)
-        }.getOrNull()
+        val iconBitmap: ImageBitmap? = if (bannerBitmap == null) {
+            runCatching {
+                val drawable = resolveInfo.loadIcon(packageManager)
+                    ?: packageManager.getApplicationIcon(packageName)
+                drawable?.toBitmap(width = 128, height = 128)?.asImageBitmap()
+            }.getOrNull()
+        } else {
+            null
+        }
 
         val appFlags = activityInfo.applicationInfo?.flags ?: 0
         val isSystemApp = (appFlags and ApplicationInfo.FLAG_SYSTEM) != 0
@@ -122,8 +131,8 @@ class InstalledAppsRepository(
         return AppInfo(
             packageName = packageName,
             label = label,
-            banner = banner,
-            icon = icon,
+            bannerBitmap = bannerBitmap,
+            iconBitmap = iconBitmap,
             launchIntent = launchIntent,
             isLeanback = isLeanback,
             isRemovable = isRemovable,

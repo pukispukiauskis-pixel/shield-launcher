@@ -34,6 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +56,8 @@ fun TopBar(
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     updateState: UpdateUiState,
+    settingsFocusRequester: FocusRequester,
+    downFocusRequester: FocusRequester?,
     onUpdateBadgeClick: (ReleaseInfo) -> Unit,
     onNetworkClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -78,6 +83,12 @@ fun TopBar(
         )
     }
     val (greeting, formattedClock, formattedDate) = timeSnapshot
+
+    val downModifier = if (downFocusRequester != null) {
+        Modifier.focusProperties { down = downFocusRequester }
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -148,13 +159,20 @@ fun TopBar(
         ) {
             UpdatePill(
                 state = updateState,
+                focusModifier = downModifier,
                 onClick = onUpdateBadgeClick,
             )
             NetworkStatusPill(
                 status = networkStatus,
+                focusModifier = downModifier,
                 onClick = onNetworkClick,
             )
-            SettingsPill(onClick = onSettingsClick)
+            SettingsPill(
+                focusModifier = Modifier
+                    .focusRequester(settingsFocusRequester)
+                    .then(downModifier),
+                onClick = onSettingsClick,
+            )
         }
     }
 }
@@ -162,6 +180,7 @@ fun TopBar(
 @Composable
 private fun UpdatePill(
     state: UpdateUiState,
+    focusModifier: Modifier,
     onClick: (ReleaseInfo) -> Unit,
 ) {
     val pillData: Pair<String, ReleaseInfo>? = when (state) {
@@ -217,6 +236,7 @@ private fun UpdatePill(
                 color = borderColor,
                 shape = pillShape,
             )
+            .then(focusModifier)
             .tvFocusableAction(
                 onFocusChange = { isFocused = it },
                 onClick = { onClick(release) },
@@ -243,6 +263,7 @@ private fun UpdatePill(
 @Composable
 private fun NetworkStatusPill(
     status: NetworkStatus,
+    focusModifier: Modifier,
     onClick: () -> Unit,
 ) {
     val label = when (status) {
@@ -257,7 +278,10 @@ private fun NetworkStatusPill(
         ShieldColors.OnlineGreen
     }
 
-    FrostedGlassPill(onClick = onClick) { isFocused ->
+    FrostedGlassPill(
+        focusModifier = focusModifier,
+        onClick = onClick,
+    ) { isFocused ->
         NetworkStatusIcon(
             status = status,
             tint = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
@@ -280,9 +304,13 @@ private fun NetworkStatusPill(
 
 @Composable
 private fun SettingsPill(
+    focusModifier: Modifier,
     onClick: () -> Unit,
 ) {
-    FrostedGlassPill(onClick = onClick) { isFocused ->
+    FrostedGlassPill(
+        focusModifier = focusModifier,
+        onClick = onClick,
+    ) { isFocused ->
         Icon(
             imageVector = Icons.Rounded.Settings,
             contentDescription = "Nustatymai",
@@ -300,6 +328,7 @@ private fun SettingsPill(
 
 @Composable
 private fun FrostedGlassPill(
+    focusModifier: Modifier,
     onClick: () -> Unit,
     content: @Composable (isFocused: Boolean) -> Unit,
 ) {
@@ -336,6 +365,7 @@ private fun FrostedGlassPill(
                 color = borderColor,
                 shape = pillShape,
             )
+            .then(focusModifier)
             .tvFocusableAction(
                 onFocusChange = { isFocused = it },
                 onClick = onClick,
