@@ -14,15 +14,15 @@ class LauncherPreferences(context: Context) {
     // --- Background settings ---
 
     fun getBackgroundSelection(): BackgroundSelection {
-        val rawMode = prefs.getString(KEY_BACKGROUND_MODE, BackgroundMode.DEFAULT_STORM.name)
+        val rawMode = prefs.getString(KEY_BACKGROUND_MODE, BackgroundMode.DEFAULT_VIDEO.name)
         val mode = when (rawMode) {
-            "DEFAULT_GIF", "DEFAULT_STORM", null, "" -> BackgroundMode.DEFAULT_STORM
+            "DEFAULT_GIF", "DEFAULT_STORM", "DEFAULT_VIDEO", null, "" -> BackgroundMode.DEFAULT_VIDEO
             else -> runCatching { BackgroundMode.valueOf(rawMode) }
-                .getOrDefault(BackgroundMode.DEFAULT_STORM)
+                .getOrDefault(BackgroundMode.DEFAULT_VIDEO)
         }
         val uri = prefs.getString(KEY_WALLPAPER_URI, null)?.takeIf { it.isNotBlank() }
         return if (mode == BackgroundMode.CUSTOM_URI && uri == null) {
-            BackgroundSelection(BackgroundMode.DEFAULT_STORM)
+            BackgroundSelection(BackgroundMode.DEFAULT_VIDEO)
         } else {
             BackgroundSelection(mode = mode, customUri = uri)
         }

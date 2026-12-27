@@ -15,7 +15,7 @@ object LauncherDefaults {
 }
 
 enum class BackgroundMode {
-    DEFAULT_STORM,
+    DEFAULT_VIDEO,
     PURE_BLACK,
     CUSTOM_URI,
 }

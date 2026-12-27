@@ -184,7 +184,7 @@ fun LauncherSettingsDialog(
     }
 
     val backgroundLabel = when (backgroundSelection.mode) {
-        BackgroundMode.DEFAULT_STORM -> "Audros fonas (4K OLED)"
+        BackgroundMode.DEFAULT_VIDEO -> "Saulėlydžio vaizdo įrašas (4K OLED)"
         BackgroundMode.PURE_BLACK -> "Gryna juoda"
         BackgroundMode.CUSTOM_URI -> "Pasirinktas iš saugyklos"
     }
@@ -340,9 +340,9 @@ fun BackgroundPickerDialog(
             subtitle = "Fono animacija automatiškai sustabdoma išėjus iš paleidyklės",
         ) {
             ModalActionRow(
-                label = "Audros fonas (numatytasis 4K)",
-                detail = if (currentSelection.mode == BackgroundMode.DEFAULT_STORM) "Aktyvus" else "60 FPS judėjimas ir realistiniai žaibai",
-                accent = currentSelection.mode == BackgroundMode.DEFAULT_STORM,
+                label = "Saulėlydžio vaizdo įrašas (numatytasis)",
+                detail = if (currentSelection.mode == BackgroundMode.DEFAULT_VIDEO) "Aktyvus" else "Sklandus 4K OLED ciklinis vaizdo fonas",
+                accent = currentSelection.mode == BackgroundMode.DEFAULT_VIDEO,
                 onClick = {
                     onSelectDefaultStorm()
                     onDismiss()

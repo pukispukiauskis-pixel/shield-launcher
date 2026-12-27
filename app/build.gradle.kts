@@ -11,7 +11,7 @@ val resolvedVersionName: String = (project.findProperty("versionName") as String
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.0.5"
+    ?: "1.0.6"
 
 fun computeVersionCode(versionName: String): Int {
     val parts = versionName.substringBefore("-").split(".")
@@ -92,6 +92,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += "mp4"
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -123,6 +127,10 @@ dependencies {
     // Android TV Watch Next / Preview Programs provider & async poster thumbnails
     implementation("androidx.tvprovider:tvprovider:1.0.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Hardware-accelerated looping video background (Media3 1.4.1 supports compileSdk 34)
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 

@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private var hiddenApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var watchHistoryByPackage by mutableStateOf<Map<String, List<WatchHistoryItem>>>(emptyMap())
     private var watchHistoryDiagnostics by mutableStateOf(WatchHistoryDiagnostics())
-    private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_STORM))
+    private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO))
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
 
@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
                     onRestoreAllHiddenApps = ::restoreAllHiddenApps,
                     onUninstallApp = ::uninstallApp,
                     onOpenAppInfo = ::openAppInfo,
-                    onSelectDefaultStorm = { selectBackground(BackgroundSelection(BackgroundMode.DEFAULT_STORM)) },
+                    onSelectDefaultStorm = { selectBackground(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO)) },
                     onSelectPureBlack = { selectBackground(BackgroundSelection(BackgroundMode.PURE_BLACK)) },
                     onPickBackgroundFromStorage = ::launchBackgroundPicker,
                     onOpenNetworkSettings = ::openNetworkSettings,
