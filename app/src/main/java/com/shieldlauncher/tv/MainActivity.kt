@@ -20,15 +20,16 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
+import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothMonitor
 import com.shieldlauncher.tv.data.BluetoothStatus
-import com.shieldlauncher.tv.data.BundledWallpaper
 import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
 import com.shieldlauncher.tv.data.NetworkMonitor
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.WallpaperCatalog
+import com.shieldlauncher.tv.data.WallpaperEntry
 import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
 import com.shieldlauncher.tv.data.WatchHistoryItem
 import com.shieldlauncher.tv.data.WatchHistoryRepository
@@ -38,9 +39,11 @@ import com.shieldlauncher.tv.ui.LauncherScreen
 import com.shieldlauncher.tv.ui.ReorderSession
 import com.shieldlauncher.tv.ui.theme.ShieldLauncherTheme
 import com.shieldlauncher.tv.update.UpdateManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -58,8 +61,12 @@ class MainActivity : ComponentActivity() {
     private var hiddenApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var watchHistoryByPackage by mutableStateOf<Map<String, List<WatchHistoryItem>>>(emptyMap())
     private var watchHistoryDiagnostics by mutableStateOf(WatchHistoryDiagnostics())
-    private var availableWallpapers by mutableStateOf<List<BundledWallpaper>>(emptyList())
+    private var bundledWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
+    private var uploadedWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO))
+    private var monochromeDockEnabled by mutableStateOf(LauncherDefaults.DEFAULT_MONOCHROME_DOCK)
+    private var ambientAudioEnabled by mutableStateOf(LauncherDefaults.DEFAULT_AMBIENT_AUDIO_ENABLED)
+    private var forceSilenceAndPauseVideo by mutableStateOf(false)
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
     private var bluetoothStatus by mutableStateOf(BluetoothStatus.ON_IDLE)
@@ -84,7 +91,7 @@ class MainActivity : ComponentActivity() {
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
             }
-            val selection = BackgroundSelection(
+            val selection = backgroundSelection.copy(
                 mode = BackgroundMode.CUSTOM_URI,
                 customUri = uri.toString(),
             )
@@ -104,15 +111,29 @@ class MainActivity : ComponentActivity() {
         networkMonitor = NetworkMonitor(applicationContext)
         bluetoothMonitor = BluetoothMonitor(applicationContext)
 
-        val discoveredWallpapers = WallpaperCatalog.listBundledWallpapers(applicationContext)
-        availableWallpapers = discoveredWallpapers
+        monochromeDockEnabled = preferences.isMonochromeDockEnabled()
+        ambientAudioEnabled = preferences.isAmbientAudioEnabled()
+
+        val discoveredBundled = WallpaperCatalog.listBundledWallpapers(applicationContext)
+        val discoveredUploaded = WallpaperCatalog.listUploadedWallpapers(applicationContext)
+        bundledWallpapers = discoveredBundled
+        uploadedWallpapers = discoveredUploaded
+
         val savedBackground = preferences.getBackgroundSelection()
-        backgroundSelection = savedBackground.copy(
-            assetFileName = WallpaperCatalog.resolveValidAssetFileName(
-                savedBackground.assetFileName,
-                discoveredWallpapers,
-            ),
+        val resolvedAsset = WallpaperCatalog.resolveValidAssetFileName(
+            savedBackground.assetFileName,
+            discoveredBundled,
         )
+        backgroundSelection = if (savedBackground.mode == BackgroundMode.UPLOADED_FILE &&
+            discoveredUploaded.none { it.fileName == savedBackground.uploadedFileName }
+        ) {
+            BackgroundSelection(
+                mode = BackgroundMode.DEFAULT_VIDEO,
+                assetFileName = resolvedAsset,
+            )
+        } else {
+            savedBackground.copy(assetFileName = resolvedAsset)
+        }
 
         refreshApps()
         refreshWatchHistory()
@@ -132,7 +153,11 @@ class MainActivity : ComponentActivity() {
             ShieldLauncherTheme {
                 LauncherScreen(
                     backgroundSelection = backgroundSelection,
-                    availableWallpapers = availableWallpapers,
+                    bundledWallpapers = bundledWallpapers,
+                    uploadedWallpapers = uploadedWallpapers,
+                    monochromeDockEnabled = monochromeDockEnabled,
+                    ambientAudioEnabled = ambientAudioEnabled,
+                    forceSilenceAndPauseVideo = forceSilenceAndPauseVideo,
                     weather = weatherInfo,
                     networkStatus = networkStatus,
                     bluetoothStatus = bluetoothStatus,
@@ -159,14 +184,26 @@ class MainActivity : ComponentActivity() {
                     onRestoreAllHiddenApps = ::restoreAllHiddenApps,
                     onUninstallApp = ::uninstallApp,
                     onOpenAppInfo = ::openAppInfo,
-                    onSelectVideoWallpaper = { fileName ->
+                    onToggleMonochromeDock = ::toggleMonochromeDock,
+                    onToggleAmbientAudio = ::toggleAmbientAudio,
+                    onSelectBundledWallpaper = { fileName ->
                         selectBackground(
-                            BackgroundSelection(
+                            backgroundSelection.copy(
                                 mode = BackgroundMode.DEFAULT_VIDEO,
                                 assetFileName = fileName,
                             ),
                         )
                     },
+                    onSelectUploadedWallpaper = { fileName ->
+                        selectBackground(
+                            backgroundSelection.copy(
+                                mode = BackgroundMode.UPLOADED_FILE,
+                                uploadedFileName = fileName,
+                            ),
+                        )
+                    },
+                    onDeleteUploadedWallpaper = ::deleteUploadedWallpaper,
+                    onWallpapersChanged = ::refreshUploadedWallpapers,
                     onSelectPureBlack = {
                         selectBackground(
                             backgroundSelection.copy(mode = BackgroundMode.PURE_BLACK),
@@ -194,7 +231,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        forceSilenceAndPauseVideo = false
         recordUserActivity()
+        refreshUploadedWallpapers()
         updateManager.resumePendingInstallIfPermitted()
         refreshWatchHistory()
         lifecycleScope.launch {
@@ -202,9 +241,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        forceSilenceAndPauseVideo = true
+        super.onPause()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
-        // Let volume/mute keys pass straight to Android TV without waking/consuming
         val isVolumeKey = code == KeyEvent.KEYCODE_VOLUME_UP ||
             code == KeyEvent.KEYCODE_VOLUME_DOWN ||
             code == KeyEvent.KEYCODE_VOLUME_MUTE
@@ -212,7 +255,6 @@ class MainActivity : ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // If waking from OLED Ambient Mode, consume the first key press cleanly so OK doesn't blindly launch an app
         if (swallowedWakeKeyCode == code) {
             if (event.action == KeyEvent.ACTION_UP) {
                 swallowedWakeKeyCode = null
@@ -271,6 +313,46 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshUploadedWallpapers() {
+        lifecycleScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                WallpaperCatalog.listUploadedWallpapers(applicationContext)
+            }
+            uploadedWallpapers = updated
+            if (backgroundSelection.mode == BackgroundMode.UPLOADED_FILE &&
+                updated.none { it.fileName == backgroundSelection.uploadedFileName }
+            ) {
+                val fallback = backgroundSelection.copy(
+                    mode = BackgroundMode.DEFAULT_VIDEO,
+                    uploadedFileName = null,
+                )
+                preferences.setBackgroundSelection(fallback)
+                backgroundSelection = fallback
+            }
+        }
+    }
+
+    private fun deleteUploadedWallpaper(fileName: String) {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                WallpaperCatalog.deleteUploadedWallpaper(applicationContext, fileName)
+            }
+            refreshUploadedWallpapers()
+        }
+    }
+
+    private fun toggleMonochromeDock() {
+        val next = !monochromeDockEnabled
+        monochromeDockEnabled = next
+        preferences.setMonochromeDockEnabled(next)
+    }
+
+    private fun toggleAmbientAudio() {
+        val next = !ambientAudioEnabled
+        ambientAudioEnabled = next
+        preferences.setAmbientAudioEnabled(next)
+    }
+
     private fun recomputeAppLists() {
         dockApps = preferences.resolveDockApps(allInstalledApps)
         drawerApps = preferences.resolveVisibleDrawerApps(allInstalledApps)
@@ -311,7 +393,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
-                    delay(30 * 60 * 1000L) // Refresh Pasvalys weather every 30 minutes while active
+                    delay(30 * 60 * 1000L)
                 }
             }
         }
@@ -384,17 +466,20 @@ class MainActivity : ComponentActivity() {
         reorderOriginalDrawer = null
     }
 
-    // --- App & Watch History deep-link launching ---
+    // --- App & Watch History deep-link launching (immediately silence & pause ambient video!) ---
 
     private fun launchApp(app: AppInfo) {
+        forceSilenceAndPauseVideo = true
         runCatching {
             startActivity(app.launchIntent)
         }.onFailure {
+            forceSilenceAndPauseVideo = false
             Toast.makeText(this, "Nepavyko paleisti ${app.label}", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun launchWatchHistoryItem(item: WatchHistoryItem) {
+        forceSilenceAndPauseVideo = true
         val launched = runCatching {
             val parsed = Intent.parseUri(item.intentUri, Intent.URI_INTENT_SCHEME).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -416,6 +501,7 @@ class MainActivity : ComponentActivity() {
                 if (app != null) {
                     launchApp(app)
                 } else {
+                    forceSilenceAndPauseVideo = false
                     Toast.makeText(this, "Nepavyko atidaryti „${item.title}“", Toast.LENGTH_SHORT).show()
                 }
             }

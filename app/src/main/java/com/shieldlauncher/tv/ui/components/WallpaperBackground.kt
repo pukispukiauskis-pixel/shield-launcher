@@ -1,6 +1,7 @@
 package com.shieldlauncher.tv.ui.components
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
@@ -8,6 +9,9 @@ import android.net.Uri
 import android.view.LayoutInflater
 import android.widget.ImageView
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -42,19 +49,28 @@ import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+
+private const val AMBIENT_AUDIO_TARGET_VOLUME = 0.6f
 
 /**
- * 4K OLED full-screen background renderer:
- * - [BackgroundMode.DEFAULT_VIDEO]: Hardware-accelerated Media3 ExoPlayer playing
- *   `asset:///wallpapers/<selectedFile>` inside a TextureView PlayerView
- *   (RESIZE_MODE_ZOOM, no controller, muted, handleAudioFocus = false, audio track disabled).
- *   Switches moods instantly without leaking players; pauses on ON_PAUSE/ON_STOP and releases on dispose.
+ * 4K OLED full-screen background renderer supporting:
+ * - [BackgroundMode.DEFAULT_VIDEO]: Bundled `asset:///wallpapers/<file>` MP4 via Media3 ExoPlayer.
+ * - [BackgroundMode.UPLOADED_FILE]: Browser-uploaded MP4 (ExoPlayer) or JPG/PNG (full-res ImageBitmap)
+ *   stored in `filesDir/wallpapers/`.
  * - [BackgroundMode.PURE_BLACK]: True #000000 OLED black.
- * - [BackgroundMode.CUSTOM_URI]: Custom static image or animated GIF from Shield storage via native ImageDecoder.
+ * - [BackgroundMode.CUSTOM_URI]: Shield storage document picker image/GIF via native ImageDecoder.
+ *
+ * Audio policy:
+ * - Always `handleAudioFocus = false` so audio from Kodi, Stremio, YouTube, or Tidal is never stolen.
+ * - Default muted (`volume = 0f` + audio track disabled). When unmuted while active in foreground,
+ *   smoothly raises ExoPlayer volume to 0.6f; immediately mutes & pauses on ON_PAUSE/ON_STOP or app launch.
  */
 @Composable
 fun WallpaperBackground(
     selection: BackgroundSelection,
+    ambientAudioEnabled: Boolean,
+    forceSilenceAndPause: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -76,6 +92,8 @@ fun WallpaperBackground(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val isPlaybackAllowed = isResumed && !forceSilenceAndPause
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -91,11 +109,46 @@ fun WallpaperBackground(
             BackgroundMode.PURE_BLACK -> Unit
 
             BackgroundMode.DEFAULT_VIDEO -> {
-                AssetVideoBackground(
+                val uri = remember(selection.assetFileName) {
+                    WallpaperCatalog.buildAssetUri(selection.assetFileName)
+                }
+                ExoVideoBackground(
                     context = context,
-                    assetFileName = selection.assetFileName,
-                    isResumed = isResumed,
+                    videoUri = uri,
+                    isPlaybackAllowed = isPlaybackAllowed,
+                    ambientAudioEnabled = ambientAudioEnabled,
                 )
+            }
+
+            BackgroundMode.UPLOADED_FILE -> {
+                val fileName = selection.uploadedFileName
+                val uploadedFile = remember(context, fileName) {
+                    fileName?.let { WallpaperCatalog.getUploadedFile(context, it) }
+                }
+                when {
+                    uploadedFile == null -> {
+                        // Fallback cleanly to bundled video if uploaded file was deleted
+                        ExoVideoBackground(
+                            context = context,
+                            videoUri = WallpaperCatalog.buildAssetUri(selection.assetFileName),
+                            isPlaybackAllowed = isPlaybackAllowed,
+                            ambientAudioEnabled = ambientAudioEnabled,
+                        )
+                    }
+
+                    WallpaperCatalog.isVideoFile(uploadedFile.name) -> {
+                        ExoVideoBackground(
+                            context = context,
+                            videoUri = Uri.fromFile(uploadedFile),
+                            isPlaybackAllowed = isPlaybackAllowed,
+                            ambientAudioEnabled = ambientAudioEnabled,
+                        )
+                    }
+
+                    else -> {
+                        UploadedStaticImageBackground(file = uploadedFile)
+                    }
+                }
             }
 
             BackgroundMode.CUSTOM_URI -> {
@@ -103,7 +156,8 @@ fun WallpaperBackground(
                     context = context,
                     uriString = selection.customUri,
                     fallbackAssetFileName = selection.assetFileName,
-                    isResumed = isResumed,
+                    isPlaybackAllowed = isPlaybackAllowed,
+                    ambientAudioEnabled = ambientAudioEnabled,
                 )
             }
         }
@@ -112,10 +166,11 @@ fun WallpaperBackground(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun AssetVideoBackground(
+private fun ExoVideoBackground(
     context: Context,
-    assetFileName: String,
-    isResumed: Boolean,
+    videoUri: Uri,
+    isPlaybackAllowed: Boolean,
+    ambientAudioEnabled: Boolean,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -124,7 +179,6 @@ private fun AssetVideoBackground(
             .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ false)
             .build()
             .apply {
-                // Disable audio track decoding + mute so audio from Kodi/Tidal/Stremio is never interrupted
                 trackSelectionParameters = TrackSelectionParameters.Builder(context)
                     .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                     .build()
@@ -134,26 +188,51 @@ private fun AssetVideoBackground(
             }
     }
 
-    // Load or switch active asset:///wallpapers/<fileName> cleanly on the same ExoPlayer instance
-    LaunchedEffect(exoPlayer, assetFileName) {
-        val uri = WallpaperCatalog.buildAssetUri(assetFileName)
-        exoPlayer.setMediaItem(MediaItem.fromUri(uri))
+    // Smoothly raise/lower volume only while unmuted AND active in foreground
+    val smoothVolume by animateFloatAsState(
+        targetValue = if (ambientAudioEnabled && isPlaybackAllowed) AMBIENT_AUDIO_TARGET_VOLUME else 0f,
+        animationSpec = tween(durationMillis = if (ambientAudioEnabled && isPlaybackAllowed) 450 else 120),
+        label = "ambientVideoVolume",
+    )
+
+    // Enable audio track only when user explicitly unmutes (zero AudioTrack overhead when muted)
+    LaunchedEffect(exoPlayer, ambientAudioEnabled, isPlaybackAllowed) {
+        val enableAudioTrack = ambientAudioEnabled && isPlaybackAllowed
+        exoPlayer.trackSelectionParameters = TrackSelectionParameters.Builder(context)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !enableAudioTrack)
+            .build()
+        if (!enableAudioTrack) {
+            exoPlayer.volume = 0f
+        }
+    }
+
+    LaunchedEffect(exoPlayer, smoothVolume, isPlaybackAllowed) {
+        exoPlayer.volume = if (isPlaybackAllowed) smoothVolume else 0f
+    }
+
+    // Load or switch active video URI on the same ExoPlayer instance
+    LaunchedEffect(exoPlayer, videoUri) {
+        exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
         exoPlayer.prepare()
-        val shouldPlay = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        val shouldPlay = isPlaybackAllowed &&
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         exoPlayer.playWhenReady = shouldPlay
         if (shouldPlay) exoPlayer.play()
     }
 
-    // Pause cleanly on ON_PAUSE / ON_STOP, resume on ON_RESUME, release on dispose / ON_DESTROY
+    // Strictly mute & pause on ON_PAUSE/ON_STOP or app launch, resume on ON_RESUME, release on destroy
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    exoPlayer.playWhenReady = true
-                    exoPlayer.play()
+                    if (isPlaybackAllowed) {
+                        exoPlayer.playWhenReady = true
+                        exoPlayer.play()
+                    }
                 }
 
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    exoPlayer.volume = 0f
                     exoPlayer.playWhenReady = false
                     exoPlayer.pause()
                 }
@@ -168,15 +247,19 @@ private fun AssetVideoBackground(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            runCatching { exoPlayer.release() }
+            runCatching {
+                exoPlayer.volume = 0f
+                exoPlayer.release()
+            }
         }
     }
 
-    LaunchedEffect(isResumed, exoPlayer) {
-        if (isResumed) {
+    LaunchedEffect(isPlaybackAllowed, exoPlayer) {
+        if (isPlaybackAllowed) {
             exoPlayer.playWhenReady = true
             exoPlayer.play()
         } else {
+            exoPlayer.volume = 0f
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
         }
@@ -211,11 +294,36 @@ private fun AssetVideoBackground(
 }
 
 @Composable
+private fun UploadedStaticImageBackground(file: File) {
+    var bitmap by remember(file.absolutePath, file.lastModified()) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+
+    LaunchedEffect(file.absolutePath, file.lastModified()) {
+        bitmap = withContext(Dispatchers.IO) {
+            decodeScaledImageFile(file, maxWidth = 3840, maxHeight = 2160)
+        }
+    }
+
+    val loaded = bitmap ?: return
+    Box(modifier = Modifier.fillMaxSize()) {
+        Image(
+            bitmap = loaded,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        EdgeLegibilityVignette()
+    }
+}
+
+@Composable
 private fun CustomUriBackground(
     context: Context,
     uriString: String?,
     fallbackAssetFileName: String,
-    isResumed: Boolean,
+    isPlaybackAllowed: Boolean,
+    ambientAudioEnabled: Boolean,
 ) {
     var decodedDrawable by remember { mutableStateOf<Drawable?>(null) }
     var failedToLoad by remember { mutableStateOf(false) }
@@ -244,17 +352,18 @@ private fun CustomUriBackground(
         }
     }
 
-    DisposableEffect(decodedDrawable, isResumed) {
+    DisposableEffect(decodedDrawable, isPlaybackAllowed) {
         val animated = decodedDrawable as? AnimatedImageDrawable
-        if (isResumed) animated?.start() else animated?.stop()
+        if (isPlaybackAllowed) animated?.start() else animated?.stop()
         onDispose { animated?.stop() }
     }
 
     if (failedToLoad) {
-        AssetVideoBackground(
+        ExoVideoBackground(
             context = context,
-            assetFileName = fallbackAssetFileName,
-            isResumed = isResumed,
+            videoUri = WallpaperCatalog.buildAssetUri(fallbackAssetFileName),
+            isPlaybackAllowed = isPlaybackAllowed,
+            ambientAudioEnabled = ambientAudioEnabled,
         )
         return
     }
@@ -272,7 +381,10 @@ private fun CustomUriBackground(
                     (imageView.drawable as? AnimatedImageDrawable)?.stop()
                     imageView.setImageDrawable(currentDrawable)
                 }
-                if (currentDrawable is AnimatedImageDrawable && isResumed && !currentDrawable.isRunning) {
+                if (currentDrawable is AnimatedImageDrawable &&
+                    isPlaybackAllowed &&
+                    !currentDrawable.isRunning
+                ) {
                     currentDrawable.start()
                 }
             },
@@ -304,6 +416,24 @@ private fun EdgeLegibilityVignette() {
                 ),
             ),
     )
+}
+
+private fun decodeScaledImageFile(file: File, maxWidth: Int, maxHeight: Int): ImageBitmap? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sampleSize = 1
+        while ((bounds.outWidth / sampleSize) > maxWidth ||
+            (bounds.outHeight / sampleSize) > maxHeight
+        ) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inScaled = false
+        }
+        BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+    }.getOrNull()
 }
 
 private fun decodeCustomUri(context: Context, uriString: String): Drawable? {

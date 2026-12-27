@@ -66,6 +66,7 @@ fun TopBar(
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     bluetoothStatus: BluetoothStatus,
+    ambientAudioEnabled: Boolean,
     updateState: UpdateUiState,
     clockAlpha: Float,
     controlsAlpha: Float,
@@ -73,6 +74,7 @@ fun TopBar(
     downFocusRequester: FocusRequester?,
     onTopBarFocused: () -> Unit,
     onUpdateBadgeClick: (ReleaseInfo) -> Unit,
+    onToggleAmbientAudio: () -> Unit,
     onBluetoothClick: () -> Unit,
     onNetworkClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -204,6 +206,12 @@ fun TopBar(
                 onFocused = onTopBarFocused,
                 onClick = onUpdateBadgeClick,
             )
+            SoundIconButton(
+                isAudioEnabled = ambientAudioEnabled,
+                focusModifier = downModifier,
+                onFocused = onTopBarFocused,
+                onClick = onToggleAmbientAudio,
+            )
             BluetoothIconButton(
                 status = bluetoothStatus,
                 focusModifier = downModifier,
@@ -311,6 +319,45 @@ private fun UpdatePill(
             fontWeight = FontWeight.SemiBold,
             color = ShieldColors.AmberBright,
         )
+    }
+}
+
+@Composable
+private fun SoundIconButton(
+    isAudioEnabled: Boolean,
+    focusModifier: Modifier,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    FrostedCircularIconButton(
+        focusModifier = focusModifier,
+        onFocused = onFocused,
+        onClick = onClick,
+    ) { isFocused ->
+        Box(contentAlignment = Alignment.Center) {
+            SoundToggleIcon(
+                isMuted = !isAudioEnabled,
+                tint = when {
+                    isFocused -> ShieldColors.TextPrimary
+                    isAudioEnabled -> ShieldColors.AmberBright
+                    else -> ShieldColors.TextSecondary
+                },
+                size = 18.dp,
+            )
+            if (isAudioEnabled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 3.dp, y = 3.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xE60B0D12))
+                        .padding(1.dp)
+                        .clip(CircleShape)
+                        .background(ShieldColors.FocusOrange),
+                )
+            }
+        }
     }
 }
 

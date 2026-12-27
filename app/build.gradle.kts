@@ -11,7 +11,7 @@ val resolvedVersionName: String = (project.findProperty("versionName") as String
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.0.7"
+    ?: "1.0.8"
 
 fun computeVersionCode(versionName: String): Int {
     val parts = versionName.substringBefore("-").split(".")
@@ -131,6 +131,9 @@ dependencies {
     // Hardware-accelerated looping video background (Media3 1.4.1 supports compileSdk 34)
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+
+    // Pure-Java QR code generator for local browser wallpaper uploader
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 

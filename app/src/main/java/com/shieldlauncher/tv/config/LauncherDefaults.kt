@@ -5,6 +5,8 @@ import com.shieldlauncher.tv.data.WallpaperCatalog
 
 object LauncherDefaults {
     const val DOCK_SLOTS: Int = 6
+    const val DEFAULT_MONOCHROME_DOCK: Boolean = true
+    const val DEFAULT_AMBIENT_AUDIO_ENABLED: Boolean = false
 
     const val GITHUB_OWNER: String = BuildConfig.GITHUB_OWNER
     const val GITHUB_REPO: String = BuildConfig.GITHUB_REPO
@@ -17,6 +19,7 @@ object LauncherDefaults {
 
 enum class BackgroundMode {
     DEFAULT_VIDEO,
+    UPLOADED_FILE,
     PURE_BLACK,
     CUSTOM_URI,
 }
@@ -24,5 +27,6 @@ enum class BackgroundMode {
 data class BackgroundSelection(
     val mode: BackgroundMode,
     val assetFileName: String = WallpaperCatalog.DEFAULT_WALLPAPER_FILE,
+    val uploadedFileName: String? = null,
     val customUri: String? = null,
 )

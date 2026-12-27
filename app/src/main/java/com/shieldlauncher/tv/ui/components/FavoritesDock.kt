@@ -46,6 +46,7 @@ fun FavoritesDock(
     dockApps: List<AppInfo>,
     totalVisibleAppsCount: Int,
     focusedDockApp: AppInfo?,
+    monochromeDockEnabled: Boolean,
     isHistoryStripVisible: Boolean,
     reorderingPackage: String?,
     reorderingLabel: String?,
@@ -163,6 +164,7 @@ fun FavoritesDock(
                                 onLongPress = onAppOptions,
                                 focusScale = 1.08f,
                                 showLabelBelow = false,
+                                monochromeWhenUnfocused = monochromeDockEnabled,
                                 isReordering = isMovingThis,
                                 onFocusedChanged = { focused ->
                                     if (focused) {

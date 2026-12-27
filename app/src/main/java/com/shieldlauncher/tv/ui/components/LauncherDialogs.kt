@@ -1,6 +1,7 @@
 package com.shieldlauncher.tv.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,18 +9,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -31,22 +36,33 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.shieldlauncher.tv.BuildConfig
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
-import com.shieldlauncher.tv.data.BundledWallpaper
 import com.shieldlauncher.tv.data.WallpaperCatalog
+import com.shieldlauncher.tv.data.WallpaperEntry
 import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
+import com.shieldlauncher.tv.server.QrCodeGenerator
+import com.shieldlauncher.tv.server.WallpaperUploadServer
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val TvDialogProperties = DialogProperties(
     usePlatformDefaultWidth = false,
@@ -169,10 +185,12 @@ fun AppOptionsDialog(
 @Composable
 fun LauncherSettingsDialog(
     backgroundSelection: BackgroundSelection,
+    monochromeDockEnabled: Boolean,
     hiddenAppsCount: Int,
     watchHistoryDiagnostics: WatchHistoryDiagnostics,
     updateState: UpdateUiState,
     onOpenBackgroundPicker: () -> Unit,
+    onToggleMonochromeDock: () -> Unit,
     onOpenHiddenApps: () -> Unit,
     onRefreshWatchHistory: () -> Unit,
     onCheckUpdates: () -> Unit,
@@ -187,6 +205,10 @@ fun LauncherSettingsDialog(
 
     val backgroundLabel = when (backgroundSelection.mode) {
         BackgroundMode.DEFAULT_VIDEO -> WallpaperCatalog.formatDisplayName(backgroundSelection.assetFileName)
+        BackgroundMode.UPLOADED_FILE -> backgroundSelection.uploadedFileName
+            ?.let { "${WallpaperCatalog.formatDisplayName(it)} (įkeltas)" }
+            ?: "Įkeltas fonas"
+
         BackgroundMode.PURE_BLACK -> "Gryna juoda"
         BackgroundMode.CUSTOM_URI -> "Pasirinktas iš saugyklos"
     }
@@ -207,6 +229,17 @@ fun LauncherSettingsDialog(
                     onOpenBackgroundPicker()
                 },
                 focusModifier = Modifier.focusRequester(firstFocus),
+            )
+
+            ModalActionRow(
+                label = "Monochrominė juosta",
+                detail = if (monochromeDockEnabled) {
+                    "Įjungta · Neaktyvios piktogramos nespalvotos"
+                } else {
+                    "Išjungta · Visos piktogramos spalvotos"
+                },
+                accent = monochromeDockEnabled,
+                onClick = onToggleMonochromeDock,
             )
 
             ModalActionRow(
@@ -305,13 +338,6 @@ fun LauncherSettingsDialog(
                 },
             )
 
-            Text(
-                text = "Patarimas: ilgai paspauskite OK ant bet kurios programėlės, kad ją pridėtumėte, perkeltumėte ar paslėptumėte.",
-                fontSize = 11.sp,
-                color = ShieldColors.TextMuted,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-
             ModalActionRow(
                 label = "Uždaryti",
                 onClick = onDismiss,
@@ -323,8 +349,13 @@ fun LauncherSettingsDialog(
 @Composable
 fun BackgroundPickerDialog(
     currentSelection: BackgroundSelection,
-    availableWallpapers: List<BundledWallpaper>,
-    onSelectVideoWallpaper: (String) -> Unit,
+    bundledWallpapers: List<WallpaperEntry>,
+    uploadedWallpapers: List<WallpaperEntry>,
+    onOpenBrowserUpload: () -> Unit,
+    onOpenDeleteUploaded: () -> Unit,
+    onSelectBundledWallpaper: (String) -> Unit,
+    onSelectUploadedWallpaper: (String) -> Unit,
+    onDeleteUploadedWallpaper: (String) -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickFromStorage: () -> Unit,
     onDismiss: () -> Unit,
@@ -340,24 +371,74 @@ fun BackgroundPickerDialog(
     ) {
         GlassModalSurface(
             title = "Fonas",
-            subtitle = "Pasirinkite nuotaikos vaizdo foną (automatiškai pauzuojamas fone)",
+            subtitle = "Pasirinkite įmontuotą arba per naršyklę įkeltą 4K foną",
         ) {
-            availableWallpapers.forEachIndexed { index, wallpaper ->
-                key(wallpaper.fileName) {
-                    val isActive = currentSelection.mode == BackgroundMode.DEFAULT_VIDEO &&
-                        currentSelection.assetFileName == wallpaper.fileName
-                    ModalActionRow(
-                        label = wallpaper.displayName,
-                        detail = if (isActive) "Aktyvus" else "Ciklinis 4K vaizdo fonas",
-                        accent = isActive,
-                        onClick = {
-                            onSelectVideoWallpaper(wallpaper.fileName)
-                            onDismiss()
-                        },
-                        focusModifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                    )
+            ModalActionRow(
+                label = "Įkelti foną per naršyklę",
+                detail = "Nuskenuokite QR kodą ir įkelkite .mp4, .jpg ar .png iš telefono / PC",
+                accent = true,
+                onClick = {
+                    onDismiss()
+                    onOpenBrowserUpload()
+                },
+                focusModifier = Modifier.focusRequester(firstFocus),
+            )
+
+            if (uploadedWallpapers.isNotEmpty()) {
+                SectionMiniLabel("Įkelti fonai (${uploadedWallpapers.size})")
+                uploadedWallpapers.forEach { wallpaper ->
+                    key("up_${wallpaper.fileName}") {
+                        val isActive = currentSelection.mode == BackgroundMode.UPLOADED_FILE &&
+                            currentSelection.uploadedFileName == wallpaper.fileName
+                        val typeText = if (wallpaper.isVideo) "MP4 vaizdo įrašas" else "Paveikslėlis"
+                        ModalActionRow(
+                            label = wallpaper.displayName,
+                            detail = if (isActive) {
+                                "Aktyvus · $typeText · Ilgas OK – ištrinti"
+                            } else {
+                                "$typeText · Ilgas OK – ištrinti"
+                            },
+                            accent = isActive,
+                            onClick = {
+                                onSelectUploadedWallpaper(wallpaper.fileName)
+                                onDismiss()
+                            },
+                            onLongClick = { onDeleteUploadedWallpaper(wallpaper.fileName) },
+                        )
+                    }
+                }
+
+                ModalActionRow(
+                    label = "Ištrinti įkeltą foną…",
+                    detail = "Pašalinti pasirinktinius fonus iš Shield atminties",
+                    destructive = true,
+                    onClick = {
+                        onDismiss()
+                        onOpenDeleteUploaded()
+                    },
+                )
+            }
+
+            if (bundledWallpapers.isNotEmpty()) {
+                SectionMiniLabel("Integruoti vaizdo fonai")
+                bundledWallpapers.forEach { wallpaper ->
+                    key("asset_${wallpaper.fileName}") {
+                        val isActive = currentSelection.mode == BackgroundMode.DEFAULT_VIDEO &&
+                            currentSelection.assetFileName == wallpaper.fileName
+                        ModalActionRow(
+                            label = wallpaper.displayName,
+                            detail = if (isActive) "Aktyvus" else "Ciklinis 4K vaizdo fonas",
+                            accent = isActive,
+                            onClick = {
+                                onSelectBundledWallpaper(wallpaper.fileName)
+                                onDismiss()
+                            },
+                        )
+                    }
                 }
             }
+
+            SectionMiniLabel("Kitos parinktys")
 
             ModalActionRow(
                 label = "Gryna juoda",
@@ -367,13 +448,12 @@ fun BackgroundPickerDialog(
                     onSelectPureBlack()
                     onDismiss()
                 },
-                focusModifier = if (availableWallpapers.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
             )
 
             ModalActionRow(
                 label = "Pasirinkti iš Shield saugyklos",
                 detail = if (currentSelection.mode == BackgroundMode.CUSTOM_URI) {
-                    "Aktyvus · Paspauskite norėdami pakeisti paveikslėlį / GIF"
+                    "Aktyvus · Paspauskite norėdami pakeisti"
                 } else {
                     "Palaiko PNG, JPG, WebP ir animuotus GIF"
                 },
@@ -387,6 +467,210 @@ fun BackgroundPickerDialog(
             ModalActionRow(
                 label = "Atgal",
                 onClick = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+fun BrowserUploadDialog(
+    onWallpapersChanged: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val closeFocus = remember { FocusRequester() }
+
+    val server = remember(context) {
+        WallpaperUploadServer(
+            targetDir = WallpaperCatalog.getUploadedWallpapersDir(context),
+            onWallpapersChanged = onWallpapersChanged,
+        )
+    }
+
+    val status by server.status.collectAsState()
+    var qrBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    // Start embedded HTTP server ONLY while this dialog is open, stop immediately on dismiss/background
+    DisposableEffect(server, lifecycleOwner) {
+        server.start()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                server.stop()
+                onDismiss()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            server.stop()
+        }
+    }
+
+    LaunchedEffect(status.url) {
+        val url = status.url
+        qrBitmap = if (!url.isNullOrBlank()) {
+            withContext(Dispatchers.IO) { QrCodeGenerator.generateQrBitmap(url, sizePx = 360) }
+        } else {
+            null
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { closeFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
+        GlassModalSurface(
+            title = "Įkelti foną per naršyklę",
+            subtitle = "Serveris veikia tik kol šis langas atidarytas (vietinis tinklas)",
+            minWidth = 520.dp,
+            maxWidth = 640.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Crisp scannable QR code on a clean white card
+                Box(
+                    modifier = Modifier
+                        .size(176.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White)
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val bmp = qrBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "QR kodas fonų įkėlimui",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = "…",
+                            fontSize = 20.sp,
+                            color = Color.Black,
+                        )
+                    }
+                }
+
+                // URL + Instructions + Live upload progress
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Atidarykite naršyklėje:",
+                        fontSize = 12.sp,
+                        color = ShieldColors.TextMuted,
+                    )
+                    Text(
+                        text = status.url ?: "Ieškomas tinklo adresas…",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ShieldColors.AmberBright,
+                    )
+                    Text(
+                        text = "Nuskenuokite QR kodą telefonu arba suveskite adresą kompiuteryje (tame pačiame Wi-Fi / LAN tinkle). Palaikoma: .mp4, .jpg, .png.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = ShieldColors.TextSecondary,
+                    )
+                    Text(
+                        text = status.statusMessage,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ShieldColors.TextPrimary,
+                    )
+
+                    val pct = status.activeUploadPercent
+                    if (pct != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0x28FFFFFF)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth((pct / 100f).coerceIn(0f, 1f))
+                                    .fillMaxHeight()
+                                    .background(ShieldColors.FocusOrange),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            ModalActionRow(
+                label = "Uždaryti ir sustabdyti serverį",
+                accent = true,
+                onClick = onDismiss,
+                focusModifier = Modifier.focusRequester(closeFocus),
+            )
+        }
+    }
+}
+
+@Composable
+fun DeleteUploadedWallpaperDialog(
+    uploadedWallpapers: List<WallpaperEntry>,
+    onDeleteWallpaper: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val firstFocus = remember { FocusRequester() }
+    val closeFocus = remember { FocusRequester() }
+
+    LaunchedEffect(uploadedWallpapers.isEmpty(), uploadedWallpapers.firstOrNull()?.fileName) {
+        val target = if (uploadedWallpapers.isEmpty()) closeFocus else firstFocus
+        runCatching { target.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
+        GlassModalSurface(
+            title = "Ištrinti įkeltą foną",
+            subtitle = if (uploadedWallpapers.isEmpty()) {
+                "Neliko jokių įkeltų pasirinktinių fonų"
+            } else {
+                "Paspauskite OK ant fono, kurį norite ištrinti"
+            },
+        ) {
+            uploadedWallpapers.forEachIndexed { index, wallpaper ->
+                key("del_${wallpaper.fileName}") {
+                    val sizeMb = if (wallpaper.fileSizeBytes > 0) {
+                        String.format("%.1f MB", wallpaper.fileSizeBytes / (1024.0 * 1024.0))
+                    } else {
+                        ""
+                    }
+                    ModalActionRow(
+                        label = wallpaper.displayName,
+                        detail = if (sizeMb.isNotBlank()) "Ištrinti (${wallpaper.fileName} · $sizeMb)" else "Ištrinti",
+                        destructive = true,
+                        onClick = { onDeleteWallpaper(wallpaper.fileName) },
+                        focusModifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    )
+                }
+            }
+
+            ModalActionRow(
+                label = "Atgal",
+                onClick = onDismiss,
+                focusModifier = Modifier.focusRequester(closeFocus),
             )
         }
     }
@@ -455,9 +739,23 @@ fun HiddenAppsDialog(
 }
 
 @Composable
+private fun SectionMiniLabel(text: String) {
+    Text(
+        text = text.uppercase(),
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.8.sp,
+        color = ShieldColors.TextMuted,
+        modifier = Modifier.padding(top = 6.dp, bottom = 1.dp, start = 4.dp),
+    )
+}
+
+@Composable
 private fun GlassModalSurface(
     title: String,
     subtitle: String,
+    minWidth: Dp = 380.dp,
+    maxWidth: Dp = 500.dp,
     content: @Composable () -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -469,7 +767,7 @@ private fun GlassModalSurface(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 380.dp, max = 500.dp)
+                .widthIn(min = minWidth, max = maxWidth)
                 .heightIn(max = 500.dp)
                 .clip(shape)
                 .background(ShieldColors.ModalGlass)
@@ -504,6 +802,7 @@ private fun ModalActionRow(
     detail: String? = null,
     accent: Boolean = false,
     destructive: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val bgColor by animateColorAsState(
@@ -536,6 +835,7 @@ private fun ModalActionRow(
             .tvFocusableAction(
                 onFocusChange = { isFocused = it },
                 onClick = onClick,
+                onLongClick = onLongClick,
             )
             .padding(horizontal = 15.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,

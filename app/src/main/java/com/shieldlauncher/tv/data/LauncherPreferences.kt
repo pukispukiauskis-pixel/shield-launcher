@@ -11,7 +11,23 @@ class LauncherPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    // --- Background settings ---
+    // --- Background & Appearance settings ---
+
+    fun isMonochromeDockEnabled(): Boolean {
+        return prefs.getBoolean(KEY_MONOCHROME_DOCK, LauncherDefaults.DEFAULT_MONOCHROME_DOCK)
+    }
+
+    fun setMonochromeDockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MONOCHROME_DOCK, enabled).apply()
+    }
+
+    fun isAmbientAudioEnabled(): Boolean {
+        return prefs.getBoolean(KEY_AMBIENT_AUDIO, LauncherDefaults.DEFAULT_AMBIENT_AUDIO_ENABLED)
+    }
+
+    fun setAmbientAudioEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AMBIENT_AUDIO, enabled).apply()
+    }
 
     fun getBackgroundSelection(): BackgroundSelection {
         val rawMode = prefs.getString(KEY_BACKGROUND_MODE, BackgroundMode.DEFAULT_VIDEO.name)
@@ -23,11 +39,21 @@ class LauncherPreferences(context: Context) {
         val assetFile = prefs.getString(KEY_WALLPAPER_ASSET, WallpaperCatalog.DEFAULT_WALLPAPER_FILE)
             ?.takeIf { it.isNotBlank() }
             ?: WallpaperCatalog.DEFAULT_WALLPAPER_FILE
+        val uploadedFile = prefs.getString(KEY_WALLPAPER_UPLOADED, null)?.takeIf { it.isNotBlank() }
         val uri = prefs.getString(KEY_WALLPAPER_URI, null)?.takeIf { it.isNotBlank() }
-        return if (mode == BackgroundMode.CUSTOM_URI && uri == null) {
-            BackgroundSelection(mode = BackgroundMode.DEFAULT_VIDEO, assetFileName = assetFile)
-        } else {
-            BackgroundSelection(mode = mode, assetFileName = assetFile, customUri = uri)
+        return when {
+            mode == BackgroundMode.UPLOADED_FILE && uploadedFile == null ->
+                BackgroundSelection(mode = BackgroundMode.DEFAULT_VIDEO, assetFileName = assetFile)
+
+            mode == BackgroundMode.CUSTOM_URI && uri == null ->
+                BackgroundSelection(mode = BackgroundMode.DEFAULT_VIDEO, assetFileName = assetFile)
+
+            else -> BackgroundSelection(
+                mode = mode,
+                assetFileName = assetFile,
+                uploadedFileName = uploadedFile,
+                customUri = uri,
+            )
         }
     }
 
@@ -35,6 +61,7 @@ class LauncherPreferences(context: Context) {
         prefs.edit()
             .putString(KEY_BACKGROUND_MODE, selection.mode.name)
             .putString(KEY_WALLPAPER_ASSET, selection.assetFileName)
+            .putString(KEY_WALLPAPER_UPLOADED, selection.uploadedFileName?.takeIf { it.isNotBlank() })
             .putString(KEY_WALLPAPER_URI, selection.customUri?.takeIf { it.isNotBlank() })
             .apply()
     }
@@ -161,7 +188,10 @@ class LauncherPreferences(context: Context) {
         private const val KEY_HIDDEN_PACKAGES = "hidden_packages"
         private const val KEY_BACKGROUND_MODE = "background_mode"
         private const val KEY_WALLPAPER_ASSET = "wallpaper_asset_file"
+        private const val KEY_WALLPAPER_UPLOADED = "wallpaper_uploaded_file"
         private const val KEY_WALLPAPER_URI = "wallpaper_uri"
+        private const val KEY_MONOCHROME_DOCK = "monochrome_dock"
+        private const val KEY_AMBIENT_AUDIO = "ambient_audio_enabled"
         private const val SEPARATOR = "|"
     }
 }

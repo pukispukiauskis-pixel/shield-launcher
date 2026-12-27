@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,11 +27,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +54,7 @@ fun AppTile(
     focusModifier: Modifier = Modifier,
     focusScale: Float = 1.08f,
     showLabelBelow: Boolean = true,
+    monochromeWhenUnfocused: Boolean = false,
     isReordering: Boolean = false,
     onFocusedChanged: (Boolean) -> Unit = {},
     onDpadDown: (() -> Boolean)? = null,
@@ -89,6 +94,25 @@ fun AppTile(
         targetValue = if (highlighted) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
         label = "tileLabel",
     )
+
+    // Smooth Monochrome Glass transition: grayscale + 0.70f alpha when unfocused -> full vivid color on focus
+    val saturation by animateFloatAsState(
+        targetValue = if (monochromeWhenUnfocused && !highlighted) 0f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "tileSaturation",
+    )
+    val tileContentAlpha by animateFloatAsState(
+        targetValue = if (monochromeWhenUnfocused && !highlighted) 0.70f else 1f,
+        animationSpec = tween(durationMillis = 220),
+        label = "tileAlpha",
+    )
+    val imageColorFilter = remember(saturation) {
+        if (saturation >= 0.995f) {
+            null
+        } else {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(saturation) })
+        }
+    }
 
     val tileShape = RoundedCornerShape(14.dp)
 
@@ -141,12 +165,16 @@ fun AppTile(
                     bitmap = app.bannerBitmap,
                     contentDescription = app.label,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    colorFilter = imageColorFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(tileContentAlpha),
                 )
             } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .alpha(tileContentAlpha)
                         .background(
                             Brush.linearGradient(
                                 colors = listOf(
@@ -162,6 +190,7 @@ fun AppTile(
                             bitmap = app.iconBitmap,
                             contentDescription = app.label,
                             contentScale = ContentScale.Fit,
+                            colorFilter = imageColorFilter,
                             modifier = Modifier.size(42.dp),
                         )
                     } else {

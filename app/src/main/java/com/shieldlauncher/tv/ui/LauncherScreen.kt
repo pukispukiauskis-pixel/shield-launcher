@@ -23,8 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothStatus
-import com.shieldlauncher.tv.data.BundledWallpaper
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.WallpaperEntry
 import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
 import com.shieldlauncher.tv.data.WatchHistoryHelper
 import com.shieldlauncher.tv.data.WatchHistoryItem
@@ -32,6 +32,8 @@ import com.shieldlauncher.tv.data.WeatherInfo
 import com.shieldlauncher.tv.ui.components.AllAppsDrawerOverlay
 import com.shieldlauncher.tv.ui.components.AppOptionsDialog
 import com.shieldlauncher.tv.ui.components.BackgroundPickerDialog
+import com.shieldlauncher.tv.ui.components.BrowserUploadDialog
+import com.shieldlauncher.tv.ui.components.DeleteUploadedWallpaperDialog
 import com.shieldlauncher.tv.ui.components.FavoritesDock
 import com.shieldlauncher.tv.ui.components.HiddenAppsDialog
 import com.shieldlauncher.tv.ui.components.LauncherSettingsDialog
@@ -54,7 +56,11 @@ data class ReorderSession(
 @Composable
 fun LauncherScreen(
     backgroundSelection: BackgroundSelection,
-    availableWallpapers: List<BundledWallpaper>,
+    bundledWallpapers: List<WallpaperEntry>,
+    uploadedWallpapers: List<WallpaperEntry>,
+    monochromeDockEnabled: Boolean,
+    ambientAudioEnabled: Boolean,
+    forceSilenceAndPauseVideo: Boolean,
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     bluetoothStatus: BluetoothStatus,
@@ -81,7 +87,12 @@ fun LauncherScreen(
     onRestoreAllHiddenApps: () -> Unit,
     onUninstallApp: (AppInfo) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
-    onSelectVideoWallpaper: (String) -> Unit,
+    onToggleMonochromeDock: () -> Unit,
+    onToggleAmbientAudio: () -> Unit,
+    onSelectBundledWallpaper: (String) -> Unit,
+    onSelectUploadedWallpaper: (String) -> Unit,
+    onDeleteUploadedWallpaper: (String) -> Unit,
+    onWallpapersChanged: () -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickBackgroundFromStorage: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
@@ -114,6 +125,8 @@ fun LauncherScreen(
     var selectedAppForOptions by remember { mutableStateOf<Pair<AppInfo, Boolean>?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showBackgroundDialog by remember { mutableStateOf(false) }
+    var showBrowserUploadDialog by remember { mutableStateOf(false) }
+    var showDeleteWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
@@ -123,6 +136,8 @@ fun LauncherScreen(
         selectedAppForOptions == null &&
         !showSettingsDialog &&
         !showBackgroundDialog &&
+        !showBrowserUploadDialog &&
+        !showDeleteWallpaperDialog &&
         !showHiddenAppsDialog
 
     LaunchedEffect(lastInteractionTick, canEnterAmbientMode) {
@@ -135,7 +150,6 @@ fun LauncherScreen(
         onAmbientModeChanged(true)
     }
 
-    // Smooth OLED fade animations: gentle 900ms fade into Ambient Mode, snappy 220ms restore on any remote press
     val chromeAlpha by animateFloatAsState(
         targetValue = if (isAmbientMode) 0f else 1f,
         animationSpec = tween(durationMillis = if (isAmbientMode) 900 else 220),
@@ -174,7 +188,6 @@ fun LauncherScreen(
         }
     }
 
-    // Focus first dock tile automatically on launch
     LaunchedEffect(dockApps.firstOrNull()?.packageName) {
         if (!hasRequestedInitialFocus) {
             val firstDock = dockApps.firstOrNull()
@@ -188,7 +201,6 @@ fun LauncherScreen(
         }
     }
 
-    // Keep focus locked to the moving dock tile during Dock Reorder Mode
     LaunchedEffect(reorderSession?.packageName, dockApps) {
         val session = reorderSession ?: return@LaunchedEffect
         if (!session.isInDock) return@LaunchedEffect
@@ -196,12 +208,13 @@ fun LauncherScreen(
         runCatching { dockRequesterFor(session.packageName).requestFocus() }
     }
 
-    // Back button behavior across overlays, drawer, history strip, and dock
     BackHandler(enabled = true) {
         when {
             isAmbientMode -> onAmbientModeChanged(false)
             reorderSession != null -> onReorderCancel()
             selectedAppForOptions != null -> selectedAppForOptions = null
+            showBrowserUploadDialog -> showBrowserUploadDialog = false
+            showDeleteWallpaperDialog -> showDeleteWallpaperDialog = false
             showBackgroundDialog -> showBackgroundDialog = false
             showHiddenAppsDialog -> showHiddenAppsDialog = false
             showSettingsDialog -> showSettingsDialog = false
@@ -222,14 +235,19 @@ fun LauncherScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 0: 4K OLED storm background with 60 FPS subtle Ken Burns & procedural branching lightning
-        WallpaperBackground(selection = backgroundSelection)
+        // Layer 0: Hardware-accelerated 4K OLED video or static wallpaper with optional ambient audio
+        WallpaperBackground(
+            selection = backgroundSelection,
+            ambientAudioEnabled = ambientAudioEnabled,
+            forceSilenceAndPause = forceSilenceAndPauseVideo,
+        )
 
-        // Layer 1: Minimalist Top Bar (dimmed clock + hidden icon buttons in OLED Ambient Mode)
+        // Layer 1: Minimalist Top Bar
         TopBar(
             weather = weather,
             networkStatus = networkStatus,
             bluetoothStatus = bluetoothStatus,
+            ambientAudioEnabled = ambientAudioEnabled,
             updateState = updateState,
             clockAlpha = clockAlpha,
             controlsAlpha = chromeAlpha,
@@ -245,6 +263,7 @@ fun LauncherScreen(
                 isHistoryStripFocused = false
             },
             onUpdateBadgeClick = onInstallUpdate,
+            onToggleAmbientAudio = onToggleAmbientAudio,
             onBluetoothClick = onOpenBluetoothSettings,
             onNetworkClick = onOpenNetworkSettings,
             onSettingsClick = { showSettingsDialog = true },
@@ -253,9 +272,7 @@ fun LauncherScreen(
                 .padding(horizontal = 44.dp, vertical = 22.dp),
         )
 
-        // Center (80%+ of screen) stays completely open & unobstructed for the storm sky & lightning!
-
-        // Layer 2: Bottom Anchor — Contextual Watch History Strip + Compact 6-Slot Dock + All Apps Hint
+        // Layer 2: Bottom Anchor — Watch History Strip + Monochrome Glass 6-Slot Dock + All Apps Hint
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -281,6 +298,7 @@ fun LauncherScreen(
                 dockApps = dockApps,
                 totalVisibleAppsCount = drawerApps.size,
                 focusedDockApp = focusedDockApp,
+                monochromeDockEnabled = monochromeDockEnabled,
                 isHistoryStripVisible = showHistoryStrip,
                 reorderingPackage = reorderSession?.takeIf { it.isInDock }?.packageName,
                 reorderingLabel = reorderSession?.takeIf { it.isInDock }?.label,
@@ -309,7 +327,7 @@ fun LauncherScreen(
             )
         }
 
-        // Layer 3: Full All Apps Drawer Overlay (opened via D-pad DOWN from dock, closed via BACK / UP)
+        // Layer 3: Full All Apps Drawer Overlay
         AllAppsDrawerOverlay(
             visible = showAllAppsDrawer,
             apps = drawerApps,
@@ -333,7 +351,7 @@ fun LauncherScreen(
         )
     }
 
-    // Long-press OK glass context menu (both Bottom Dock & All Apps Drawer)
+    // Long-press OK glass context menu
     val optionsPair = selectedAppForOptions
     if (optionsPair != null) {
         val (targetApp, isPinnedInDock) = optionsPair
@@ -365,10 +383,12 @@ fun LauncherScreen(
     if (showSettingsDialog) {
         LauncherSettingsDialog(
             backgroundSelection = backgroundSelection,
+            monochromeDockEnabled = monochromeDockEnabled,
             hiddenAppsCount = hiddenApps.size,
             watchHistoryDiagnostics = watchHistoryDiagnostics,
             updateState = updateState,
             onOpenBackgroundPicker = { showBackgroundDialog = true },
+            onToggleMonochromeDock = onToggleMonochromeDock,
             onOpenHiddenApps = { showHiddenAppsDialog = true },
             onRefreshWatchHistory = onRefreshWatchHistory,
             onCheckUpdates = onCheckUpdates,
@@ -382,11 +402,36 @@ fun LauncherScreen(
     if (showBackgroundDialog) {
         BackgroundPickerDialog(
             currentSelection = backgroundSelection,
-            availableWallpapers = availableWallpapers,
-            onSelectVideoWallpaper = onSelectVideoWallpaper,
+            bundledWallpapers = bundledWallpapers,
+            uploadedWallpapers = uploadedWallpapers,
+            onOpenBrowserUpload = { showBrowserUploadDialog = true },
+            onOpenDeleteUploaded = { showDeleteWallpaperDialog = true },
+            onSelectBundledWallpaper = onSelectBundledWallpaper,
+            onSelectUploadedWallpaper = onSelectUploadedWallpaper,
+            onDeleteUploadedWallpaper = onDeleteUploadedWallpaper,
             onSelectPureBlack = onSelectPureBlack,
             onPickFromStorage = onPickBackgroundFromStorage,
             onDismiss = { showBackgroundDialog = false },
+        )
+    }
+
+    // Embedded Browser QR Wallpaper Uploader modal (server runs ONLY while open)
+    if (showBrowserUploadDialog) {
+        BrowserUploadDialog(
+            onWallpapersChanged = onWallpapersChanged,
+            onDismiss = {
+                showBrowserUploadDialog = false
+                onWallpapersChanged()
+            },
+        )
+    }
+
+    // Delete custom uploaded wallpaper modal
+    if (showDeleteWallpaperDialog) {
+        DeleteUploadedWallpaperDialog(
+            uploadedWallpapers = uploadedWallpapers,
+            onDeleteWallpaper = onDeleteUploadedWallpaper,
+            onDismiss = { showDeleteWallpaperDialog = false },
         )
     }
 
