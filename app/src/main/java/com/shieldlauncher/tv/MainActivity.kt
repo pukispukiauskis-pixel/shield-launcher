@@ -21,10 +21,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.data.BluetoothMonitor
+import com.shieldlauncher.tv.data.BluetoothStatus
+import com.shieldlauncher.tv.data.BundledWallpaper
 import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
 import com.shieldlauncher.tv.data.NetworkMonitor
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
 import com.shieldlauncher.tv.data.WatchHistoryItem
 import com.shieldlauncher.tv.data.WatchHistoryRepository
@@ -46,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var updateManager: UpdateManager
     private lateinit var weatherRepository: WeatherRepository
     private lateinit var networkMonitor: NetworkMonitor
+    private lateinit var bluetoothMonitor: BluetoothMonitor
 
     private var allInstalledApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var dockApps by mutableStateOf<List<AppInfo>>(emptyList())
@@ -53,9 +58,11 @@ class MainActivity : ComponentActivity() {
     private var hiddenApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var watchHistoryByPackage by mutableStateOf<Map<String, List<WatchHistoryItem>>>(emptyMap())
     private var watchHistoryDiagnostics by mutableStateOf(WatchHistoryDiagnostics())
+    private var availableWallpapers by mutableStateOf<List<BundledWallpaper>>(emptyList())
     private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO))
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
+    private var bluetoothStatus by mutableStateOf(BluetoothStatus.ON_IDLE)
 
     // OLED Auto-Hide / Ambient Mode inactivity tracking
     private var lastInteractionTick by mutableLongStateOf(0L)
@@ -95,13 +102,23 @@ class MainActivity : ComponentActivity() {
         updateManager = UpdateManager(applicationContext)
         weatherRepository = WeatherRepository()
         networkMonitor = NetworkMonitor(applicationContext)
+        bluetoothMonitor = BluetoothMonitor(applicationContext)
 
-        backgroundSelection = preferences.getBackgroundSelection()
+        val discoveredWallpapers = WallpaperCatalog.listBundledWallpapers(applicationContext)
+        availableWallpapers = discoveredWallpapers
+        val savedBackground = preferences.getBackgroundSelection()
+        backgroundSelection = savedBackground.copy(
+            assetFileName = WallpaperCatalog.resolveValidAssetFileName(
+                savedBackground.assetFileName,
+                discoveredWallpapers,
+            ),
+        )
 
         refreshApps()
         refreshWatchHistory()
         observeInstalledApps()
         observeNetwork()
+        observeBluetooth()
         startWeatherRefreshLoop()
 
         // Silently check latest GitHub Release on launch
@@ -115,8 +132,10 @@ class MainActivity : ComponentActivity() {
             ShieldLauncherTheme {
                 LauncherScreen(
                     backgroundSelection = backgroundSelection,
+                    availableWallpapers = availableWallpapers,
                     weather = weatherInfo,
                     networkStatus = networkStatus,
+                    bluetoothStatus = bluetoothStatus,
                     dockApps = dockApps,
                     drawerApps = drawerApps,
                     hiddenApps = hiddenApps,
@@ -140,9 +159,21 @@ class MainActivity : ComponentActivity() {
                     onRestoreAllHiddenApps = ::restoreAllHiddenApps,
                     onUninstallApp = ::uninstallApp,
                     onOpenAppInfo = ::openAppInfo,
-                    onSelectDefaultStorm = { selectBackground(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO)) },
-                    onSelectPureBlack = { selectBackground(BackgroundSelection(BackgroundMode.PURE_BLACK)) },
+                    onSelectVideoWallpaper = { fileName ->
+                        selectBackground(
+                            BackgroundSelection(
+                                mode = BackgroundMode.DEFAULT_VIDEO,
+                                assetFileName = fileName,
+                            ),
+                        )
+                    },
+                    onSelectPureBlack = {
+                        selectBackground(
+                            backgroundSelection.copy(mode = BackgroundMode.PURE_BLACK),
+                        )
+                    },
                     onPickBackgroundFromStorage = ::launchBackgroundPicker,
+                    onOpenBluetoothSettings = ::openBluetoothSettings,
                     onOpenNetworkSettings = ::openNetworkSettings,
                     onOpenSystemSettings = ::openSystemSettings,
                     onRefreshWatchHistory = ::refreshWatchHistory,
@@ -263,6 +294,14 @@ class MainActivity : ComponentActivity() {
                 if (wasOffline && status != NetworkStatus.OFFLINE) {
                     weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
                 }
+            }
+        }
+    }
+
+    private fun observeBluetooth() {
+        lifecycleScope.launch {
+            bluetoothMonitor.observeStatus().collect { status ->
+                bluetoothStatus = status
             }
         }
     }
@@ -451,6 +490,17 @@ class MainActivity : ComponentActivity() {
                 "Nerasta failų naršyklė paveikslėlio pasirinkimui",
                 Toast.LENGTH_LONG,
             ).show()
+        }
+    }
+
+    private fun openBluetoothSettings() {
+        val btIntent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            startActivity(btIntent)
+        }.onFailure {
+            openSystemSettings()
         }
     }
 

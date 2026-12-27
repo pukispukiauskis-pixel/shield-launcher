@@ -1,6 +1,7 @@
 package com.shieldlauncher.tv.config
 
 import com.shieldlauncher.tv.BuildConfig
+import com.shieldlauncher.tv.data.WallpaperCatalog
 
 object LauncherDefaults {
     const val DOCK_SLOTS: Int = 6
@@ -22,5 +23,6 @@ enum class BackgroundMode {
 
 data class BackgroundSelection(
     val mode: BackgroundMode,
+    val assetFileName: String = WallpaperCatalog.DEFAULT_WALLPAPER_FILE,
     val customUri: String? = null,
 )

@@ -20,17 +20,21 @@ class LauncherPreferences(context: Context) {
             else -> runCatching { BackgroundMode.valueOf(rawMode) }
                 .getOrDefault(BackgroundMode.DEFAULT_VIDEO)
         }
+        val assetFile = prefs.getString(KEY_WALLPAPER_ASSET, WallpaperCatalog.DEFAULT_WALLPAPER_FILE)
+            ?.takeIf { it.isNotBlank() }
+            ?: WallpaperCatalog.DEFAULT_WALLPAPER_FILE
         val uri = prefs.getString(KEY_WALLPAPER_URI, null)?.takeIf { it.isNotBlank() }
         return if (mode == BackgroundMode.CUSTOM_URI && uri == null) {
-            BackgroundSelection(BackgroundMode.DEFAULT_VIDEO)
+            BackgroundSelection(mode = BackgroundMode.DEFAULT_VIDEO, assetFileName = assetFile)
         } else {
-            BackgroundSelection(mode = mode, customUri = uri)
+            BackgroundSelection(mode = mode, assetFileName = assetFile, customUri = uri)
         }
     }
 
     fun setBackgroundSelection(selection: BackgroundSelection) {
         prefs.edit()
             .putString(KEY_BACKGROUND_MODE, selection.mode.name)
+            .putString(KEY_WALLPAPER_ASSET, selection.assetFileName)
             .putString(KEY_WALLPAPER_URI, selection.customUri?.takeIf { it.isNotBlank() })
             .apply()
     }
@@ -156,6 +160,7 @@ class LauncherPreferences(context: Context) {
         private const val KEY_GRID_ORDER = "grid_order_packages"
         private const val KEY_HIDDEN_PACKAGES = "hidden_packages"
         private const val KEY_BACKGROUND_MODE = "background_mode"
+        private const val KEY_WALLPAPER_ASSET = "wallpaper_asset_file"
         private const val KEY_WALLPAPER_URI = "wallpaper_uri"
         private const val SEPARATOR = "|"
     }

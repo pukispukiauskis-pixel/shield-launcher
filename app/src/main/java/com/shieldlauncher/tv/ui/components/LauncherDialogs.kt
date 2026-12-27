@@ -41,6 +41,8 @@ import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.data.BundledWallpaper
+import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import com.shieldlauncher.tv.update.ReleaseInfo
@@ -184,7 +186,7 @@ fun LauncherSettingsDialog(
     }
 
     val backgroundLabel = when (backgroundSelection.mode) {
-        BackgroundMode.DEFAULT_VIDEO -> "Saulėlydžio vaizdo įrašas (4K OLED)"
+        BackgroundMode.DEFAULT_VIDEO -> WallpaperCatalog.formatDisplayName(backgroundSelection.assetFileName)
         BackgroundMode.PURE_BLACK -> "Gryna juoda"
         BackgroundMode.CUSTOM_URI -> "Pasirinktas iš saugyklos"
     }
@@ -321,7 +323,8 @@ fun LauncherSettingsDialog(
 @Composable
 fun BackgroundPickerDialog(
     currentSelection: BackgroundSelection,
-    onSelectDefaultStorm: () -> Unit,
+    availableWallpapers: List<BundledWallpaper>,
+    onSelectVideoWallpaper: (String) -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickFromStorage: () -> Unit,
     onDismiss: () -> Unit,
@@ -336,19 +339,25 @@ fun BackgroundPickerDialog(
         properties = TvDialogProperties,
     ) {
         GlassModalSurface(
-            title = "Pasirinkti foną",
-            subtitle = "Fono animacija automatiškai sustabdoma išėjus iš paleidyklės",
+            title = "Fonas",
+            subtitle = "Pasirinkite nuotaikos vaizdo foną (automatiškai pauzuojamas fone)",
         ) {
-            ModalActionRow(
-                label = "Saulėlydžio vaizdo įrašas (numatytasis)",
-                detail = if (currentSelection.mode == BackgroundMode.DEFAULT_VIDEO) "Aktyvus" else "Sklandus 4K OLED ciklinis vaizdo fonas",
-                accent = currentSelection.mode == BackgroundMode.DEFAULT_VIDEO,
-                onClick = {
-                    onSelectDefaultStorm()
-                    onDismiss()
-                },
-                focusModifier = Modifier.focusRequester(firstFocus),
-            )
+            availableWallpapers.forEachIndexed { index, wallpaper ->
+                key(wallpaper.fileName) {
+                    val isActive = currentSelection.mode == BackgroundMode.DEFAULT_VIDEO &&
+                        currentSelection.assetFileName == wallpaper.fileName
+                    ModalActionRow(
+                        label = wallpaper.displayName,
+                        detail = if (isActive) "Aktyvus" else "Ciklinis 4K vaizdo fonas",
+                        accent = isActive,
+                        onClick = {
+                            onSelectVideoWallpaper(wallpaper.fileName)
+                            onDismiss()
+                        },
+                        focusModifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                    )
+                }
+            }
 
             ModalActionRow(
                 label = "Gryna juoda",
@@ -358,6 +367,7 @@ fun BackgroundPickerDialog(
                     onSelectPureBlack()
                     onDismiss()
                 },
+                focusModifier = if (availableWallpapers.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
             )
 
             ModalActionRow(

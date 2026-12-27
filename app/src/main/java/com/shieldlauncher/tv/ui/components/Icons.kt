@@ -230,3 +230,27 @@ fun NetworkStatusIcon(
         }
     }
 }
+
+@Composable
+fun BluetoothStatusIcon(
+    tint: Color,
+    size: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = w * 0.105f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        val path = Path().apply {
+            // Classic minimalist Bluetooth rune
+            moveTo(w * 0.28f, h * 0.30f)
+            lineTo(w * 0.72f, h * 0.70f)
+            lineTo(w * 0.50f, h * 0.88f)
+            lineTo(w * 0.50f, h * 0.12f)
+            lineTo(w * 0.72f, h * 0.30f)
+            lineTo(w * 0.28f, h * 0.70f)
+        }
+        drawPath(path = path, color = tint, style = stroke)
+    }
+}

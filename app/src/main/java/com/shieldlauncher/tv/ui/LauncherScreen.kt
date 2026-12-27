@@ -22,6 +22,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.data.BluetoothStatus
+import com.shieldlauncher.tv.data.BundledWallpaper
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
 import com.shieldlauncher.tv.data.WatchHistoryHelper
@@ -52,8 +54,10 @@ data class ReorderSession(
 @Composable
 fun LauncherScreen(
     backgroundSelection: BackgroundSelection,
+    availableWallpapers: List<BundledWallpaper>,
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
+    bluetoothStatus: BluetoothStatus,
     dockApps: List<AppInfo>,
     drawerApps: List<AppInfo>,
     hiddenApps: List<AppInfo>,
@@ -77,9 +81,10 @@ fun LauncherScreen(
     onRestoreAllHiddenApps: () -> Unit,
     onUninstallApp: (AppInfo) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
-    onSelectDefaultStorm: () -> Unit,
+    onSelectVideoWallpaper: (String) -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickBackgroundFromStorage: () -> Unit,
+    onOpenBluetoothSettings: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onOpenSystemSettings: () -> Unit,
     onRefreshWatchHistory: () -> Unit,
@@ -224,6 +229,7 @@ fun LauncherScreen(
         TopBar(
             weather = weather,
             networkStatus = networkStatus,
+            bluetoothStatus = bluetoothStatus,
             updateState = updateState,
             clockAlpha = clockAlpha,
             controlsAlpha = chromeAlpha,
@@ -239,6 +245,7 @@ fun LauncherScreen(
                 isHistoryStripFocused = false
             },
             onUpdateBadgeClick = onInstallUpdate,
+            onBluetoothClick = onOpenBluetoothSettings,
             onNetworkClick = onOpenNetworkSettings,
             onSettingsClick = { showSettingsDialog = true },
             modifier = Modifier
@@ -375,7 +382,8 @@ fun LauncherScreen(
     if (showBackgroundDialog) {
         BackgroundPickerDialog(
             currentSelection = backgroundSelection,
-            onSelectDefaultStorm = onSelectDefaultStorm,
+            availableWallpapers = availableWallpapers,
+            onSelectVideoWallpaper = onSelectVideoWallpaper,
             onSelectPureBlack = onSelectPureBlack,
             onPickFromStorage = onPickBackgroundFromStorage,
             onDismiss = { showBackgroundDialog = false },

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shieldlauncher.tv.data.BluetoothStatus
 import com.shieldlauncher.tv.data.LithuanianTimeHelper
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.WeatherInfo
@@ -64,6 +65,7 @@ import java.util.Calendar
 fun TopBar(
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
+    bluetoothStatus: BluetoothStatus,
     updateState: UpdateUiState,
     clockAlpha: Float,
     controlsAlpha: Float,
@@ -71,6 +73,7 @@ fun TopBar(
     downFocusRequester: FocusRequester?,
     onTopBarFocused: () -> Unit,
     onUpdateBadgeClick: (ReleaseInfo) -> Unit,
+    onBluetoothClick: () -> Unit,
     onNetworkClick: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -201,6 +204,12 @@ fun TopBar(
                 onFocused = onTopBarFocused,
                 onClick = onUpdateBadgeClick,
             )
+            BluetoothIconButton(
+                status = bluetoothStatus,
+                focusModifier = downModifier,
+                onFocused = onTopBarFocused,
+                onClick = onBluetoothClick,
+            )
             NetworkIconButton(
                 status = networkStatus,
                 focusModifier = downModifier,
@@ -302,6 +311,51 @@ private fun UpdatePill(
             fontWeight = FontWeight.SemiBold,
             color = ShieldColors.AmberBright,
         )
+    }
+}
+
+@Composable
+private fun BluetoothIconButton(
+    status: BluetoothStatus,
+    focusModifier: Modifier,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val statusDotColor: Color? = when (status) {
+        BluetoothStatus.AUDIO_CONNECTED -> Color(0xFF38BDF8) // Crisp electric blue for Bluetooth audio
+        BluetoothStatus.CONNECTED -> ShieldColors.OnlineGreen // Subtle green for connected BT accessory
+        BluetoothStatus.ON_IDLE, BluetoothStatus.OFF -> null
+    }
+
+    FrostedCircularIconButton(
+        focusModifier = focusModifier,
+        onFocused = onFocused,
+        onClick = onClick,
+    ) { isFocused ->
+        Box(contentAlignment = Alignment.Center) {
+            BluetoothStatusIcon(
+                tint = when {
+                    isFocused -> ShieldColors.TextPrimary
+                    status == BluetoothStatus.AUDIO_CONNECTED -> Color(0xFFBAE6FD)
+                    status == BluetoothStatus.OFF -> ShieldColors.TextMuted
+                    else -> ShieldColors.TextSecondary
+                },
+                size = 18.dp,
+            )
+            if (statusDotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 3.dp, y = 3.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xE60B0D12))
+                        .padding(1.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor),
+                )
+            }
+        }
     }
 }
 

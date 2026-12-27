@@ -38,16 +38,17 @@ import androidx.media3.ui.PlayerView
 import com.shieldlauncher.tv.R
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
+import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * 4K OLED full-screen background renderer:
- * - [BackgroundMode.DEFAULT_VIDEO]: Hardware-accelerated Media3 ExoPlayer playing res/raw/sunset.mp4
- *   in a TextureView PlayerView (RESIZE_MODE_ZOOM, no controller, muted, handleAudioFocus = false,
- *   audio track disabled so Kodi/Tidal/Stremio audio is never interrupted).
- *   Automatically pauses on ON_PAUSE/ON_STOP, resumes on ON_RESUME, and releases on dispose/ON_DESTROY.
+ * - [BackgroundMode.DEFAULT_VIDEO]: Hardware-accelerated Media3 ExoPlayer playing
+ *   `asset:///wallpapers/<selectedFile>` inside a TextureView PlayerView
+ *   (RESIZE_MODE_ZOOM, no controller, muted, handleAudioFocus = false, audio track disabled).
+ *   Switches moods instantly without leaking players; pauses on ON_PAUSE/ON_STOP and releases on dispose.
  * - [BackgroundMode.PURE_BLACK]: True #000000 OLED black.
  * - [BackgroundMode.CUSTOM_URI]: Custom static image or animated GIF from Shield storage via native ImageDecoder.
  */
@@ -90,8 +91,9 @@ fun WallpaperBackground(
             BackgroundMode.PURE_BLACK -> Unit
 
             BackgroundMode.DEFAULT_VIDEO -> {
-                SunsetVideoBackground(
+                AssetVideoBackground(
                     context = context,
+                    assetFileName = selection.assetFileName,
                     isResumed = isResumed,
                 )
             }
@@ -100,6 +102,7 @@ fun WallpaperBackground(
                 CustomUriBackground(
                     context = context,
                     uriString = selection.customUri,
+                    fallbackAssetFileName = selection.assetFileName,
                     isResumed = isResumed,
                 )
             }
@@ -109,29 +112,36 @@ fun WallpaperBackground(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun SunsetVideoBackground(
+private fun AssetVideoBackground(
     context: Context,
+    assetFileName: String,
     isResumed: Boolean,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val exoPlayer = remember(context) {
-        val videoUri = Uri.parse("android.resource://${context.packageName}/${R.raw.sunset}")
         ExoPlayer.Builder(context)
             .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ false)
             .build()
             .apply {
-                // Disable audio track decoding completely + mute so background audio from other apps is never touched
+                // Disable audio track decoding + mute so audio from Kodi/Tidal/Stremio is never interrupted
                 trackSelectionParameters = TrackSelectionParameters.Builder(context)
                     .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                     .build()
                 volume = 0f
                 repeatMode = Player.REPEAT_MODE_ALL
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-                setMediaItem(MediaItem.fromUri(videoUri))
-                playWhenReady = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                prepare()
             }
+    }
+
+    // Load or switch active asset:///wallpapers/<fileName> cleanly on the same ExoPlayer instance
+    LaunchedEffect(exoPlayer, assetFileName) {
+        val uri = WallpaperCatalog.buildAssetUri(assetFileName)
+        exoPlayer.setMediaItem(MediaItem.fromUri(uri))
+        exoPlayer.prepare()
+        val shouldPlay = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        exoPlayer.playWhenReady = shouldPlay
+        if (shouldPlay) exoPlayer.play()
     }
 
     // Pause cleanly on ON_PAUSE / ON_STOP, resume on ON_RESUME, release on dispose / ON_DESTROY
@@ -149,7 +159,7 @@ private fun SunsetVideoBackground(
                 }
 
                 Lifecycle.Event.ON_DESTROY -> {
-                    exoPlayer.release()
+                    runCatching { exoPlayer.release() }
                 }
 
                 else -> Unit
@@ -204,6 +214,7 @@ private fun SunsetVideoBackground(
 private fun CustomUriBackground(
     context: Context,
     uriString: String?,
+    fallbackAssetFileName: String,
     isResumed: Boolean,
 ) {
     var decodedDrawable by remember { mutableStateOf<Drawable?>(null) }
@@ -240,7 +251,11 @@ private fun CustomUriBackground(
     }
 
     if (failedToLoad) {
-        SunsetVideoBackground(context = context, isResumed = isResumed)
+        AssetVideoBackground(
+            context = context,
+            assetFileName = fallbackAssetFileName,
+            isResumed = isResumed,
+        )
         return
     }
 
