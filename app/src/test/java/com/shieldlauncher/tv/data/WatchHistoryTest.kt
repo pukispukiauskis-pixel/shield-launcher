@@ -16,11 +16,28 @@ class WatchHistoryTest {
     }
 
     @Test
-    fun groupAndDeduplicate_prioritizesWatchNextAndRemovesDuplicates() {
+    fun extractPackageFromIntentUri_extractsPackageOrComponent() {
+        assertEquals(
+            "com.google.android.youtube.tv",
+            WatchHistoryHelper.extractPackageFromIntentUri(
+                "intent://watch?v=abc#Intent;scheme=https;package=com.google.android.youtube.tv;end",
+            ),
+        )
+        assertEquals(
+            "org.xbmc.kodi",
+            WatchHistoryHelper.extractPackageFromIntentUri(
+                "intent://play/1#Intent;component=org.xbmc.kodi/.Splash;end",
+            ),
+        )
+        assertNull(WatchHistoryHelper.extractPackageFromIntentUri("https://example.com/video"))
+    }
+
+    @Test
+    fun groupAndDeduplicate_normalizesPackageAndPrioritizesWatchNext() {
         val items = listOf(
             WatchHistoryItem(
                 id = "pv_1",
-                packageName = "com.stremio.one",
+                packageName = "Com.Stremio.One ",
                 title = "Dune: Part Two",
                 subtitle = null,
                 posterUri = "https://example.com/dune.jpg",
@@ -59,5 +76,19 @@ class WatchHistoryTest {
         assertEquals("Severance", stremio[0].title)
         assertEquals("Dune: Part Two", stremio[1].title)
         assertTrue(stremio[1].isWatchNext)
+    }
+
+    @Test
+    fun diagnosticsStatusLine_reportsBlockedAndCountsClearly() {
+        val blocked = WatchHistoryDiagnostics(blockedByPermissions = true)
+        assertTrue(blocked.formatStatusLine().contains("ACCESS_ALL_EPG_DATA"))
+
+        val populated = WatchHistoryDiagnostics(
+            watchNextCount = 2,
+            previewChannelsCount = 4,
+            previewProgramsCount = 18,
+            matchedAppsCount = 3,
+        )
+        assertEquals("Watch Next: 2 · Kanalai: 4 · Programos: 18 (3 prog.)", populated.formatStatusLine())
     }
 }

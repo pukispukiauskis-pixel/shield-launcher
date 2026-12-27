@@ -25,6 +25,7 @@ import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
 import com.shieldlauncher.tv.data.NetworkMonitor
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
 import com.shieldlauncher.tv.data.WatchHistoryItem
 import com.shieldlauncher.tv.data.WatchHistoryRepository
 import com.shieldlauncher.tv.data.WeatherInfo
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
     private var drawerApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var hiddenApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var watchHistoryByPackage by mutableStateOf<Map<String, List<WatchHistoryItem>>>(emptyMap())
+    private var watchHistoryDiagnostics by mutableStateOf(WatchHistoryDiagnostics())
     private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_STORM))
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
@@ -119,6 +121,7 @@ class MainActivity : ComponentActivity() {
                     drawerApps = drawerApps,
                     hiddenApps = hiddenApps,
                     watchHistoryByPackage = watchHistoryByPackage,
+                    watchHistoryDiagnostics = watchHistoryDiagnostics,
                     updateState = updateState,
                     reorderSession = reorderSession,
                     lastInteractionTick = lastInteractionTick,
@@ -142,6 +145,7 @@ class MainActivity : ComponentActivity() {
                     onPickBackgroundFromStorage = ::launchBackgroundPicker,
                     onOpenNetworkSettings = ::openNetworkSettings,
                     onOpenSystemSettings = ::openSystemSettings,
+                    onRefreshWatchHistory = ::refreshWatchHistory,
                     onCheckUpdates = {
                         lifecycleScope.launch {
                             updateManager.checkForUpdates(silentOnFailure = false)
@@ -230,7 +234,9 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshWatchHistory() {
         lifecycleScope.launch {
-            watchHistoryByPackage = watchHistoryRepository.loadWatchHistoryByPackage()
+            val result = watchHistoryRepository.loadWatchHistory()
+            watchHistoryByPackage = result.itemsByPackage
+            watchHistoryDiagnostics = result.diagnostics
         }
     }
 

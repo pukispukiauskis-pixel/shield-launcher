@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
+import com.shieldlauncher.tv.data.WatchHistoryHelper
 import com.shieldlauncher.tv.data.WatchHistoryItem
 import com.shieldlauncher.tv.data.WeatherInfo
 import com.shieldlauncher.tv.ui.components.AllAppsDrawerOverlay
@@ -56,6 +58,7 @@ fun LauncherScreen(
     drawerApps: List<AppInfo>,
     hiddenApps: List<AppInfo>,
     watchHistoryByPackage: Map<String, List<WatchHistoryItem>>,
+    watchHistoryDiagnostics: WatchHistoryDiagnostics,
     updateState: UpdateUiState,
     reorderSession: ReorderSession?,
     lastInteractionTick: Long,
@@ -79,6 +82,7 @@ fun LauncherScreen(
     onPickBackgroundFromStorage: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onOpenSystemSettings: () -> Unit,
+    onRefreshWatchHistory: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: (ReleaseInfo) -> Unit,
 ) {
@@ -142,7 +146,8 @@ fun LauncherScreen(
     val activeDockFocusRequester: FocusRequester? = activeDockTarget?.let { dockRequesterFor(it.packageName) }
 
     val contextualHistoryItems: List<WatchHistoryItem> = remember(activeHistoryApp?.packageName, watchHistoryByPackage) {
-        val pkg = activeHistoryApp?.packageName ?: return@remember emptyList()
+        val pkg = WatchHistoryHelper.normalizePackage(activeHistoryApp?.packageName)
+            ?: return@remember emptyList()
         watchHistoryByPackage[pkg].orEmpty()
     }
     val showHistoryStrip = !showAllAppsDrawer &&
@@ -274,7 +279,10 @@ fun LauncherScreen(
                 reorderingLabel = reorderSession?.takeIf { it.isInDock }?.label,
                 historyFirstFocusRequester = historyFirstFocusRequester,
                 topBarFocusRequester = settingsFocusRequester,
-                hasHistoryForPackage = { pkg -> !watchHistoryByPackage[pkg].isNullOrEmpty() },
+                hasHistoryForPackage = { pkg ->
+                    val normalized = WatchHistoryHelper.normalizePackage(pkg)
+                    normalized != null && !watchHistoryByPackage[normalized].isNullOrEmpty()
+                },
                 focusRequesterFor = ::dockRequesterFor,
                 onDockAppFocused = { app ->
                     focusedDockApp = app
@@ -351,9 +359,11 @@ fun LauncherScreen(
         LauncherSettingsDialog(
             backgroundSelection = backgroundSelection,
             hiddenAppsCount = hiddenApps.size,
+            watchHistoryDiagnostics = watchHistoryDiagnostics,
             updateState = updateState,
             onOpenBackgroundPicker = { showBackgroundDialog = true },
             onOpenHiddenApps = { showHiddenAppsDialog = true },
+            onRefreshWatchHistory = onRefreshWatchHistory,
             onCheckUpdates = onCheckUpdates,
             onInstallUpdate = onInstallUpdate,
             onOpenSystemSettings = onOpenSystemSettings,

@@ -41,6 +41,7 @@ import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
@@ -167,9 +168,11 @@ fun AppOptionsDialog(
 fun LauncherSettingsDialog(
     backgroundSelection: BackgroundSelection,
     hiddenAppsCount: Int,
+    watchHistoryDiagnostics: WatchHistoryDiagnostics,
     updateState: UpdateUiState,
     onOpenBackgroundPicker: () -> Unit,
     onOpenHiddenApps: () -> Unit,
+    onRefreshWatchHistory: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: (ReleaseInfo) -> Unit,
     onOpenSystemSettings: () -> Unit,
@@ -215,6 +218,12 @@ fun LauncherSettingsDialog(
                     onDismiss()
                     onOpenHiddenApps()
                 },
+            )
+
+            ModalActionRow(
+                label = "Tęsti žiūrėjimą (būsena)",
+                detail = watchHistoryDiagnostics.formatStatusLine(),
+                onClick = onRefreshWatchHistory,
             )
 
             when (updateState) {
