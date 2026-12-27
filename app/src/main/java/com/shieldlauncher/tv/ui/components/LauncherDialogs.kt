@@ -55,7 +55,8 @@ import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.data.WallpaperEntry
-import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
+import com.shieldlauncher.tv.media.MediaHistoryStatus
+import com.shieldlauncher.tv.media.MediaHistoryStore
 import com.shieldlauncher.tv.server.QrCodeGenerator
 import com.shieldlauncher.tv.server.WallpaperUploadServer
 import com.shieldlauncher.tv.ui.theme.ShieldColors
@@ -187,12 +188,13 @@ fun LauncherSettingsDialog(
     backgroundSelection: BackgroundSelection,
     monochromeDockEnabled: Boolean,
     hiddenAppsCount: Int,
-    watchHistoryDiagnostics: WatchHistoryDiagnostics,
+    mediaHistoryStatus: MediaHistoryStatus,
     updateState: UpdateUiState,
     onOpenBackgroundPicker: () -> Unit,
     onToggleMonochromeDock: () -> Unit,
     onOpenHiddenApps: () -> Unit,
-    onRefreshWatchHistory: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onShowNotificationAccessHelp: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: (ReleaseInfo) -> Unit,
     onOpenSystemSettings: () -> Unit,
@@ -257,8 +259,20 @@ fun LauncherSettingsDialog(
 
             ModalActionRow(
                 label = "Tęsti žiūrėjimą (būsena)",
-                detail = watchHistoryDiagnostics.formatStatusLine(),
-                onClick = onRefreshWatchHistory,
+                detail = if (mediaHistoryStatus.hasNotificationAccess) {
+                    mediaHistoryStatus.formatStatusLine()
+                } else {
+                    "${mediaHistoryStatus.formatStatusLine()} · OK – nustatymai · Ilgas OK – ADB instrukcija"
+                },
+                accent = mediaHistoryStatus.hasNotificationAccess,
+                onClick = {
+                    onDismiss()
+                    onOpenNotificationAccess()
+                },
+                onLongClick = {
+                    onDismiss()
+                    onShowNotificationAccessHelp()
+                },
             )
 
             when (updateState) {
@@ -671,6 +685,72 @@ fun DeleteUploadedWallpaperDialog(
                 label = "Atgal",
                 onClick = onDismiss,
                 focusModifier = Modifier.focusRequester(closeFocus),
+            )
+        }
+    }
+}
+
+@Composable
+fun NotificationAccessGuideDialog(
+    hasAccess: Boolean,
+    onTryOpenSystemScreen: () -> Unit,
+    onRecheck: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val adbCommand = remember(context) { MediaHistoryStore.adbAllowListenerCommand(context) }
+    val firstFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
+        GlassModalSurface(
+            title = "Pranešimų prieiga (Notification Access)",
+            subtitle = if (hasAccess) {
+                "Leidimas jau aktyvuotas · Žiūrėjimo istorija įrašoma automatiškai"
+            } else {
+                "Nvidia Shield TV dažnai slepia šį sistemos langą – leidimą galima suteikti viena ADB komanda"
+            },
+            minWidth = 480.dp,
+            maxWidth = 640.dp,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xB80A0C12))
+                    .border(1.dp, ShieldColors.AmberPrimary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = adbCommand,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ShieldColors.AmberBright,
+                )
+            }
+
+            ModalActionRow(
+                label = "Atidaryti Android TV pranešimų prieigos langą",
+                detail = "Jei paslėptas jūsų Shield sistemoje, naudokite komandą viršuje",
+                onClick = onTryOpenSystemScreen,
+                focusModifier = Modifier.focusRequester(firstFocus),
+            )
+
+            ModalActionRow(
+                label = "Patikrinti būseną dar kartą",
+                accent = true,
+                onClick = onRecheck,
+            )
+
+            ModalActionRow(
+                label = "Uždaryti",
+                onClick = onDismiss,
             )
         }
     }

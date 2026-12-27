@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,24 +54,25 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.shieldlauncher.tv.data.WatchHistoryItem
+import com.shieldlauncher.tv.media.MediaHistoryItem
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import java.io.File
 
 /**
  * Compact translucent "Tęsti žiūrėjimą" strip shown contextually just above the bottom dock
- * ONLY when the currently focused dock app has Android TV Watch Next / Preview Programs.
- * Kept compact & low so the central lightning bolt and storm sky remain unobstructed.
+ * ONLY when the currently focused dock app has recorded MediaSession playback history.
+ * Clicking an item launches that app cleanly.
  */
 @Composable
 fun WatchHistoryStrip(
     visible: Boolean,
     appLabel: String,
-    items: List<WatchHistoryItem>,
+    items: List<MediaHistoryItem>,
     firstItemFocusRequester: FocusRequester,
     topBarFocusRequester: FocusRequester,
     returnToDockFocusRequester: FocusRequester?,
     onHistoryFocusedChanged: (Boolean) -> Unit,
-    onItemClick: (WatchHistoryItem) -> Unit,
+    onItemClick: (MediaHistoryItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -162,7 +162,7 @@ fun WatchHistoryStrip(
 
 @Composable
 private fun WatchHistoryPosterCard(
-    item: WatchHistoryItem,
+    item: MediaHistoryItem,
     focusModifier: Modifier,
     onFocusChanged: (Boolean) -> Unit,
     onClick: () -> Unit,
@@ -186,6 +186,11 @@ private fun WatchHistoryPosterCard(
         targetValue = if (isFocused) ShieldColors.FocusOrange else ShieldColors.GlassBorder,
         label = "historyCardBorder",
     )
+
+    val imageModel: Any? = remember(item.thumbPath, item.artUri) {
+        val localThumb = item.thumbPath?.let { File(it) }?.takeIf { it.isFile }
+        localThumb ?: item.artUri?.takeIf { it.isNotBlank() }
+    }
 
     val cardShape = RoundedCornerShape(11.dp)
 
@@ -217,10 +222,10 @@ private fun WatchHistoryPosterCard(
                 onClick = onClick,
             ),
     ) {
-        if (!item.posterUri.isNullOrBlank()) {
+        if (imageModel != null) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(item.posterUri)
+                    .data(imageModel)
                     .crossfade(true)
                     .build(),
                 contentDescription = item.title,
@@ -247,8 +252,8 @@ private fun WatchHistoryPosterCard(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
-                            0.48f to Color(0x22000000),
-                            1.0f to Color(0xD6050609),
+                            0.46f to Color(0x28000000),
+                            1.0f to Color(0xDC050609),
                         ),
                     ),
                 ),
@@ -275,25 +280,6 @@ private fun WatchHistoryPosterCard(
                     color = ShieldColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        // Subtle playback progress bar along bottom edge (for Watch Next items)
-        val progress = item.progressFraction
-        if (progress != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(Color(0x45FFFFFF)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress)
-                        .fillMaxHeight()
-                        .background(ShieldColors.FocusOrange),
                 )
             }
         }

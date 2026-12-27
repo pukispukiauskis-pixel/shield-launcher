@@ -30,11 +30,14 @@ import com.shieldlauncher.tv.data.NetworkMonitor
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.data.WallpaperEntry
-import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
-import com.shieldlauncher.tv.data.WatchHistoryItem
-import com.shieldlauncher.tv.data.WatchHistoryRepository
 import com.shieldlauncher.tv.data.WeatherInfo
 import com.shieldlauncher.tv.data.WeatherRepository
+import com.shieldlauncher.tv.media.MediaHistoryBus
+import com.shieldlauncher.tv.media.MediaHistoryItem
+import com.shieldlauncher.tv.media.MediaHistoryListenerService
+import com.shieldlauncher.tv.media.MediaHistoryLogic
+import com.shieldlauncher.tv.media.MediaHistoryStatus
+import com.shieldlauncher.tv.media.MediaHistoryStore
 import com.shieldlauncher.tv.ui.LauncherScreen
 import com.shieldlauncher.tv.ui.ReorderSession
 import com.shieldlauncher.tv.ui.theme.ShieldLauncherTheme
@@ -48,7 +51,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
 
     private lateinit var appsRepository: InstalledAppsRepository
-    private lateinit var watchHistoryRepository: WatchHistoryRepository
+    private lateinit var mediaHistoryStore: MediaHistoryStore
     private lateinit var preferences: LauncherPreferences
     private lateinit var updateManager: UpdateManager
     private lateinit var weatherRepository: WeatherRepository
@@ -59,8 +62,9 @@ class MainActivity : ComponentActivity() {
     private var dockApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var drawerApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var hiddenApps by mutableStateOf<List<AppInfo>>(emptyList())
-    private var watchHistoryByPackage by mutableStateOf<Map<String, List<WatchHistoryItem>>>(emptyMap())
-    private var watchHistoryDiagnostics by mutableStateOf(WatchHistoryDiagnostics())
+    private var mediaHistoryByPackage by mutableStateOf<Map<String, List<MediaHistoryItem>>>(emptyMap())
+    private var mediaHistoryStatus by mutableStateOf(MediaHistoryStatus())
+    private var showNotificationAccessGuide by mutableStateOf(false)
     private var bundledWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var uploadedWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO))
@@ -104,7 +108,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         appsRepository = InstalledAppsRepository(applicationContext)
-        watchHistoryRepository = WatchHistoryRepository(applicationContext)
+        mediaHistoryStore = MediaHistoryStore(applicationContext)
         preferences = LauncherPreferences(applicationContext)
         updateManager = UpdateManager(applicationContext)
         weatherRepository = WeatherRepository()
@@ -136,7 +140,8 @@ class MainActivity : ComponentActivity() {
         }
 
         refreshApps()
-        refreshWatchHistory()
+        refreshMediaHistory()
+        observeMediaHistoryUpdates()
         observeInstalledApps()
         observeNetwork()
         observeBluetooth()
@@ -164,8 +169,9 @@ class MainActivity : ComponentActivity() {
                     dockApps = dockApps,
                     drawerApps = drawerApps,
                     hiddenApps = hiddenApps,
-                    watchHistoryByPackage = watchHistoryByPackage,
-                    watchHistoryDiagnostics = watchHistoryDiagnostics,
+                    mediaHistoryByPackage = mediaHistoryByPackage,
+                    mediaHistoryStatus = mediaHistoryStatus,
+                    showNotificationAccessGuide = showNotificationAccessGuide,
                     updateState = updateState,
                     reorderSession = reorderSession,
                     lastInteractionTick = lastInteractionTick,
@@ -177,7 +183,7 @@ class MainActivity : ComponentActivity() {
                     onReorderConfirm = ::confirmReorderMode,
                     onReorderCancel = ::cancelReorderMode,
                     onLaunchApp = ::launchApp,
-                    onLaunchWatchHistoryItem = ::launchWatchHistoryItem,
+                    onLaunchMediaHistoryItem = ::launchMediaHistoryItem,
                     onTogglePin = ::togglePinApp,
                     onHideApp = ::hideApp,
                     onRestoreHiddenApp = ::restoreHiddenApp,
@@ -213,7 +219,10 @@ class MainActivity : ComponentActivity() {
                     onOpenBluetoothSettings = ::openBluetoothSettings,
                     onOpenNetworkSettings = ::openNetworkSettings,
                     onOpenSystemSettings = ::openSystemSettings,
-                    onRefreshWatchHistory = ::refreshWatchHistory,
+                    onOpenNotificationAccess = ::openNotificationListenerSettings,
+                    onShowNotificationAccessGuide = { showNotificationAccessGuide = true },
+                    onDismissNotificationAccessGuide = { showNotificationAccessGuide = false },
+                    onRecheckMediaHistory = ::refreshMediaHistory,
                     onCheckUpdates = {
                         lifecycleScope.launch {
                             updateManager.checkForUpdates(silentOnFailure = false)
@@ -235,7 +244,7 @@ class MainActivity : ComponentActivity() {
         recordUserActivity()
         refreshUploadedWallpapers()
         updateManager.resumePendingInstallIfPermitted()
-        refreshWatchHistory()
+        refreshMediaHistory()
         lifecycleScope.launch {
             updateManager.checkForUpdatesIfStale()
         }
@@ -305,11 +314,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshWatchHistory() {
+    private fun refreshMediaHistory() {
         lifecycleScope.launch {
-            val result = watchHistoryRepository.loadWatchHistory()
-            watchHistoryByPackage = result.itemsByPackage
-            watchHistoryDiagnostics = result.diagnostics
+            val (items, status) = withContext(Dispatchers.IO) {
+                MediaHistoryListenerService.snapshotActiveSessions(applicationContext, mediaHistoryStore)
+                mediaHistoryStore.loadAllByPackage() to mediaHistoryStore.buildStatus()
+            }
+            mediaHistoryByPackage = items
+            mediaHistoryStatus = status
+        }
+    }
+
+    private fun observeMediaHistoryUpdates() {
+        lifecycleScope.launch {
+            MediaHistoryBus.revision.collect {
+                val (items, status) = withContext(Dispatchers.IO) {
+                    mediaHistoryStore.loadAllByPackage() to mediaHistoryStore.buildStatus()
+                }
+                mediaHistoryByPackage = items
+                mediaHistoryStatus = status
+            }
         }
     }
 
@@ -363,7 +387,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             appsRepository.observePackageChanges().collect {
                 refreshApps()
-                refreshWatchHistory()
+                refreshMediaHistory()
             }
         }
     }
@@ -478,33 +502,49 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launchWatchHistoryItem(item: WatchHistoryItem) {
+    private fun launchMediaHistoryItem(item: MediaHistoryItem) {
+        val normPkg = MediaHistoryLogic.normalizePackage(item.packageName)
+        val app = allInstalledApps.firstOrNull {
+            MediaHistoryLogic.normalizePackage(it.packageName) == normPkg
+        }
+        if (app != null) {
+            launchApp(app)
+            return
+        }
         forceSilenceAndPauseVideo = true
-        val launched = runCatching {
-            val parsed = Intent.parseUri(item.intentUri, Intent.URI_INTENT_SCHEME).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val fallbackIntent = packageManager.getLeanbackLaunchIntentForPackage(item.packageName)
+            ?: packageManager.getLaunchIntentForPackage(item.packageName)
+        if (fallbackIntent != null) {
+            fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { startActivity(fallbackIntent) }.onFailure {
+                forceSilenceAndPauseVideo = false
+                Toast.makeText(this, "Nepavyko atidaryti „${item.title}“", Toast.LENGTH_SHORT).show()
             }
-            startActivity(parsed)
+        } else {
+            forceSilenceAndPauseVideo = false
+            Toast.makeText(this, "Programėlė nerasta", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openNotificationListenerSettings() {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val canResolve = runCatching {
+            intent.resolveActivity(packageManager) != null
+        }.getOrDefault(false)
+
+        if (!canResolve) {
+            showNotificationAccessGuide = true
+            return
+        }
+
+        val opened = runCatching {
+            startActivity(intent)
         }.isSuccess
 
-        if (!launched) {
-            val fallbackUriLaunched = runCatching {
-                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(item.intentUri)).apply {
-                    setPackage(item.packageName)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(viewIntent)
-            }.isSuccess
-
-            if (!fallbackUriLaunched) {
-                val app = allInstalledApps.firstOrNull { it.packageName == item.packageName }
-                if (app != null) {
-                    launchApp(app)
-                } else {
-                    forceSilenceAndPauseVideo = false
-                    Toast.makeText(this, "Nepavyko atidaryti „${item.title}“", Toast.LENGTH_SHORT).show()
-                }
-            }
+        if (!opened) {
+            showNotificationAccessGuide = true
         }
     }
 

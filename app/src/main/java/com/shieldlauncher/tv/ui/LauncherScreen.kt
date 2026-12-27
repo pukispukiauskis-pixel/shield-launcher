@@ -25,10 +25,10 @@ import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothStatus
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.WallpaperEntry
-import com.shieldlauncher.tv.data.WatchHistoryDiagnostics
-import com.shieldlauncher.tv.data.WatchHistoryHelper
-import com.shieldlauncher.tv.data.WatchHistoryItem
 import com.shieldlauncher.tv.data.WeatherInfo
+import com.shieldlauncher.tv.media.MediaHistoryItem
+import com.shieldlauncher.tv.media.MediaHistoryLogic
+import com.shieldlauncher.tv.media.MediaHistoryStatus
 import com.shieldlauncher.tv.ui.components.AllAppsDrawerOverlay
 import com.shieldlauncher.tv.ui.components.AppOptionsDialog
 import com.shieldlauncher.tv.ui.components.BackgroundPickerDialog
@@ -37,6 +37,7 @@ import com.shieldlauncher.tv.ui.components.DeleteUploadedWallpaperDialog
 import com.shieldlauncher.tv.ui.components.FavoritesDock
 import com.shieldlauncher.tv.ui.components.HiddenAppsDialog
 import com.shieldlauncher.tv.ui.components.LauncherSettingsDialog
+import com.shieldlauncher.tv.ui.components.NotificationAccessGuideDialog
 import com.shieldlauncher.tv.ui.components.TopBar
 import com.shieldlauncher.tv.ui.components.WallpaperBackground
 import com.shieldlauncher.tv.ui.components.WatchHistoryStrip
@@ -67,8 +68,9 @@ fun LauncherScreen(
     dockApps: List<AppInfo>,
     drawerApps: List<AppInfo>,
     hiddenApps: List<AppInfo>,
-    watchHistoryByPackage: Map<String, List<WatchHistoryItem>>,
-    watchHistoryDiagnostics: WatchHistoryDiagnostics,
+    mediaHistoryByPackage: Map<String, List<MediaHistoryItem>>,
+    mediaHistoryStatus: MediaHistoryStatus,
+    showNotificationAccessGuide: Boolean,
     updateState: UpdateUiState,
     reorderSession: ReorderSession?,
     lastInteractionTick: Long,
@@ -80,7 +82,7 @@ fun LauncherScreen(
     onReorderConfirm: () -> Unit,
     onReorderCancel: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
-    onLaunchWatchHistoryItem: (WatchHistoryItem) -> Unit,
+    onLaunchMediaHistoryItem: (MediaHistoryItem) -> Unit,
     onTogglePin: (AppInfo) -> Unit,
     onHideApp: (AppInfo) -> Unit,
     onRestoreHiddenApp: (AppInfo) -> Unit,
@@ -98,7 +100,10 @@ fun LauncherScreen(
     onOpenBluetoothSettings: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onOpenSystemSettings: () -> Unit,
-    onRefreshWatchHistory: () -> Unit,
+    onOpenNotificationAccess: () -> Unit,
+    onShowNotificationAccessGuide: () -> Unit,
+    onDismissNotificationAccessGuide: () -> Unit,
+    onRecheckMediaHistory: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: (ReleaseInfo) -> Unit,
 ) {
@@ -138,7 +143,8 @@ fun LauncherScreen(
         !showBackgroundDialog &&
         !showBrowserUploadDialog &&
         !showDeleteWallpaperDialog &&
-        !showHiddenAppsDialog
+        !showHiddenAppsDialog &&
+        !showNotificationAccessGuide
 
     LaunchedEffect(lastInteractionTick, canEnterAmbientMode) {
         if (!canEnterAmbientMode) {
@@ -164,10 +170,10 @@ fun LauncherScreen(
     val activeDockTarget: AppInfo? = focusedDockApp ?: activeHistoryApp ?: dockApps.firstOrNull()
     val activeDockFocusRequester: FocusRequester? = activeDockTarget?.let { dockRequesterFor(it.packageName) }
 
-    val contextualHistoryItems: List<WatchHistoryItem> = remember(activeHistoryApp?.packageName, watchHistoryByPackage) {
-        val pkg = WatchHistoryHelper.normalizePackage(activeHistoryApp?.packageName)
+    val contextualHistoryItems: List<MediaHistoryItem> = remember(activeHistoryApp?.packageName, mediaHistoryByPackage) {
+        val pkg = MediaHistoryLogic.normalizePackage(activeHistoryApp?.packageName)
             ?: return@remember emptyList()
-        watchHistoryByPackage[pkg].orEmpty()
+        mediaHistoryByPackage[pkg].orEmpty()
     }
     val showHistoryStrip = !showAllAppsDrawer &&
         !isAmbientMode &&
@@ -216,6 +222,7 @@ fun LauncherScreen(
             showBrowserUploadDialog -> showBrowserUploadDialog = false
             showDeleteWallpaperDialog -> showDeleteWallpaperDialog = false
             showBackgroundDialog -> showBackgroundDialog = false
+            showNotificationAccessGuide -> onDismissNotificationAccessGuide()
             showHiddenAppsDialog -> showHiddenAppsDialog = false
             showSettingsDialog -> showSettingsDialog = false
             showAllAppsDrawer -> {
@@ -291,7 +298,7 @@ fun LauncherScreen(
                 onHistoryFocusedChanged = { focused ->
                     isHistoryStripFocused = focused
                 },
-                onItemClick = onLaunchWatchHistoryItem,
+                onItemClick = onLaunchMediaHistoryItem,
             )
 
             FavoritesDock(
@@ -305,8 +312,8 @@ fun LauncherScreen(
                 historyFirstFocusRequester = historyFirstFocusRequester,
                 topBarFocusRequester = settingsFocusRequester,
                 hasHistoryForPackage = { pkg ->
-                    val normalized = WatchHistoryHelper.normalizePackage(pkg)
-                    normalized != null && !watchHistoryByPackage[normalized].isNullOrEmpty()
+                    val normalized = MediaHistoryLogic.normalizePackage(pkg)
+                    normalized != null && !mediaHistoryByPackage[normalized].isNullOrEmpty()
                 },
                 focusRequesterFor = ::dockRequesterFor,
                 onDockAppFocused = { app ->
@@ -385,16 +392,27 @@ fun LauncherScreen(
             backgroundSelection = backgroundSelection,
             monochromeDockEnabled = monochromeDockEnabled,
             hiddenAppsCount = hiddenApps.size,
-            watchHistoryDiagnostics = watchHistoryDiagnostics,
+            mediaHistoryStatus = mediaHistoryStatus,
             updateState = updateState,
             onOpenBackgroundPicker = { showBackgroundDialog = true },
             onToggleMonochromeDock = onToggleMonochromeDock,
             onOpenHiddenApps = { showHiddenAppsDialog = true },
-            onRefreshWatchHistory = onRefreshWatchHistory,
+            onOpenNotificationAccess = onOpenNotificationAccess,
+            onShowNotificationAccessHelp = onShowNotificationAccessGuide,
             onCheckUpdates = onCheckUpdates,
             onInstallUpdate = onInstallUpdate,
             onOpenSystemSettings = onOpenSystemSettings,
             onDismiss = { showSettingsDialog = false },
+        )
+    }
+
+    // Fallback Notification Access setup guide (shows exact ADB command if Shield hides system screen)
+    if (showNotificationAccessGuide) {
+        NotificationAccessGuideDialog(
+            hasAccess = mediaHistoryStatus.hasNotificationAccess,
+            onTryOpenSystemScreen = onOpenNotificationAccess,
+            onRecheck = onRecheckMediaHistory,
+            onDismiss = onDismissNotificationAccessGuide,
         )
     }
 

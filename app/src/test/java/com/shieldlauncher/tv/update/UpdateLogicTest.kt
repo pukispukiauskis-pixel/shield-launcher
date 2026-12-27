@@ -18,6 +18,7 @@ class UpdateLogicTest {
         assertTrue(VersionComparator.isNewer("v1.0.6", "1.0.5"))
         assertTrue(VersionComparator.isNewer("v1.0.7", "1.0.6"))
         assertTrue(VersionComparator.isNewer("v1.0.8", "1.0.7"))
+        assertTrue(VersionComparator.isNewer("v1.0.9", "1.0.8"))
         assertTrue(VersionComparator.isNewer("v1.1.0", "1.0.9"))
         assertTrue(VersionComparator.isNewer("v2.0.0", "1.9.9"))
         assertTrue(VersionComparator.isNewer("v1.10.0", "1.2.0"))

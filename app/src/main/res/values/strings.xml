@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Shield Launcher</string>
+    <string name="media_history_service_label">Shield Launcher – Žiūrėjimo istorija</string>
 </resources>
