@@ -23,8 +23,9 @@ Thumbs.db
 keystore.properties
 signing.properties
 
-# Keep bundled asset at app/src/main/res/raw/background.gif without duplicating root copy
+# Keep bundled asset at app/src/main/res/drawable-nodpi/background.jpg without duplicating root files
 /background.gif
+/background.jpg
 
 # Logs & temporary files
 *.log

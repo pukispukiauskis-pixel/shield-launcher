@@ -14,12 +14,15 @@ class LauncherPreferences(context: Context) {
     // --- Background settings ---
 
     fun getBackgroundSelection(): BackgroundSelection {
-        val rawMode = prefs.getString(KEY_BACKGROUND_MODE, BackgroundMode.DEFAULT_GIF.name)
-        val mode = runCatching { BackgroundMode.valueOf(rawMode.orEmpty()) }
-            .getOrDefault(BackgroundMode.DEFAULT_GIF)
+        val rawMode = prefs.getString(KEY_BACKGROUND_MODE, BackgroundMode.DEFAULT_STORM.name)
+        val mode = when (rawMode) {
+            "DEFAULT_GIF", "DEFAULT_STORM", null, "" -> BackgroundMode.DEFAULT_STORM
+            else -> runCatching { BackgroundMode.valueOf(rawMode) }
+                .getOrDefault(BackgroundMode.DEFAULT_STORM)
+        }
         val uri = prefs.getString(KEY_WALLPAPER_URI, null)?.takeIf { it.isNotBlank() }
         return if (mode == BackgroundMode.CUSTOM_URI && uri == null) {
-            BackgroundSelection(BackgroundMode.DEFAULT_GIF)
+            BackgroundSelection(BackgroundMode.DEFAULT_STORM)
         } else {
             BackgroundSelection(mode = mode, customUri = uri)
         }
@@ -55,7 +58,7 @@ class LauncherPreferences(context: Context) {
         prefs.edit().putStringSet(KEY_HIDDEN_PACKAGES, emptySet()).apply()
     }
 
-    // --- Dock & Grid ordering ---
+    // --- Dock & All Apps Drawer ordering ---
 
     fun hasCustomizedDock(): Boolean = prefs.getBoolean(KEY_DOCK_CUSTOMIZED, false)
 
@@ -93,17 +96,14 @@ class LauncherPreferences(context: Context) {
             .take(LauncherDefaults.DOCK_SLOTS)
     }
 
-    fun resolveGridApps(allInstalled: List<AppInfo>, dockApps: List<AppInfo>): List<AppInfo> {
+    fun resolveVisibleDrawerApps(allInstalled: List<AppInfo>): List<AppInfo> {
         val hidden = getHiddenPackages()
-        val dockSet = dockApps.mapTo(HashSet()) { it.packageName }
-        val remaining = allInstalled.filter {
-            it.packageName !in hidden && it.packageName !in dockSet
-        }
+        val visible = allInstalled.filterNot { it.packageName in hidden }
 
         val savedOrder = getGridOrderPackages()
-        if (savedOrder.isEmpty()) return remaining
+        if (savedOrder.isEmpty()) return visible
 
-        val byPackage = remaining.associateBy { it.packageName }
+        val byPackage = visible.associateBy { it.packageName }
         val ordered = mutableListOf<AppInfo>()
         val seen = HashSet<String>()
 
@@ -113,7 +113,7 @@ class LauncherPreferences(context: Context) {
                 ordered.add(app)
             }
         }
-        for (app in remaining) {
+        for (app in visible) {
             if (seen.add(app.packageName)) {
                 ordered.add(app)
             }

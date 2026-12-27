@@ -22,6 +22,8 @@ import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
 import com.shieldlauncher.tv.data.NetworkMonitor
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.WatchHistoryItem
+import com.shieldlauncher.tv.data.WatchHistoryRepository
 import com.shieldlauncher.tv.data.WeatherInfo
 import com.shieldlauncher.tv.data.WeatherRepository
 import com.shieldlauncher.tv.ui.LauncherScreen
@@ -35,6 +37,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private lateinit var appsRepository: InstalledAppsRepository
+    private lateinit var watchHistoryRepository: WatchHistoryRepository
     private lateinit var preferences: LauncherPreferences
     private lateinit var updateManager: UpdateManager
     private lateinit var weatherRepository: WeatherRepository
@@ -42,16 +45,17 @@ class MainActivity : ComponentActivity() {
 
     private var allInstalledApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var dockApps by mutableStateOf<List<AppInfo>>(emptyList())
-    private var gridApps by mutableStateOf<List<AppInfo>>(emptyList())
+    private var drawerApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var hiddenApps by mutableStateOf<List<AppInfo>>(emptyList())
-    private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_GIF))
+    private var watchHistoryByPackage by mutableStateOf<Map<String, List<WatchHistoryItem>>>(emptyMap())
+    private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_STORM))
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
 
     // Interactive Reorder Mode state ("Perkelti")
     private var reorderSession by mutableStateOf<ReorderSession?>(null)
     private var reorderOriginalDock: List<AppInfo>? = null
-    private var reorderOriginalGrid: List<AppInfo>? = null
+    private var reorderOriginalDrawer: List<AppInfo>? = null
 
     private val backgroundDocumentPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -76,6 +80,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         appsRepository = InstalledAppsRepository(applicationContext)
+        watchHistoryRepository = WatchHistoryRepository(applicationContext)
         preferences = LauncherPreferences(applicationContext)
         updateManager = UpdateManager(applicationContext)
         weatherRepository = WeatherRepository()
@@ -84,6 +89,7 @@ class MainActivity : ComponentActivity() {
         backgroundSelection = preferences.getBackgroundSelection()
 
         refreshApps()
+        refreshWatchHistory()
         observeInstalledApps()
         observeNetwork()
         startWeatherRefreshLoop()
@@ -102,8 +108,9 @@ class MainActivity : ComponentActivity() {
                     weather = weatherInfo,
                     networkStatus = networkStatus,
                     dockApps = dockApps,
-                    gridApps = gridApps,
+                    drawerApps = drawerApps,
                     hiddenApps = hiddenApps,
+                    watchHistoryByPackage = watchHistoryByPackage,
                     updateState = updateState,
                     reorderSession = reorderSession,
                     onStartReorder = ::startReorderMode,
@@ -111,13 +118,14 @@ class MainActivity : ComponentActivity() {
                     onReorderConfirm = ::confirmReorderMode,
                     onReorderCancel = ::cancelReorderMode,
                     onLaunchApp = ::launchApp,
+                    onLaunchWatchHistoryItem = ::launchWatchHistoryItem,
                     onTogglePin = ::togglePinApp,
                     onHideApp = ::hideApp,
                     onRestoreHiddenApp = ::restoreHiddenApp,
                     onRestoreAllHiddenApps = ::restoreAllHiddenApps,
                     onUninstallApp = ::uninstallApp,
                     onOpenAppInfo = ::openAppInfo,
-                    onSelectDefaultGif = { selectBackground(BackgroundSelection(BackgroundMode.DEFAULT_GIF)) },
+                    onSelectDefaultStorm = { selectBackground(BackgroundSelection(BackgroundMode.DEFAULT_STORM)) },
                     onSelectPureBlack = { selectBackground(BackgroundSelection(BackgroundMode.PURE_BLACK)) },
                     onPickBackgroundFromStorage = ::launchBackgroundPicker,
                     onOpenNetworkSettings = ::openNetworkSettings,
@@ -140,6 +148,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         updateManager.resumePendingInstallIfPermitted()
+        refreshWatchHistory()
     }
 
     private fun refreshApps() {
@@ -150,10 +159,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshWatchHistory() {
+        lifecycleScope.launch {
+            watchHistoryByPackage = watchHistoryRepository.loadWatchHistoryByPackage()
+        }
+    }
+
     private fun recomputeAppLists() {
-        val resolvedDock = preferences.resolveDockApps(allInstalledApps)
-        dockApps = resolvedDock
-        gridApps = preferences.resolveGridApps(allInstalledApps, resolvedDock)
+        dockApps = preferences.resolveDockApps(allInstalledApps)
+        drawerApps = preferences.resolveVisibleDrawerApps(allInstalledApps)
         hiddenApps = preferences.resolveHiddenApps(allInstalledApps)
     }
 
@@ -161,6 +175,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             appsRepository.observePackageChanges().collect {
                 refreshApps()
+                refreshWatchHistory()
             }
         }
     }
@@ -192,7 +207,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startReorderMode(app: AppInfo, isInDock: Boolean) {
         reorderOriginalDock = dockApps
-        reorderOriginalGrid = gridApps
+        reorderOriginalDrawer = drawerApps
         reorderSession = ReorderSession(
             packageName = app.packageName,
             label = app.label,
@@ -212,14 +227,14 @@ class MainActivity : ComponentActivity() {
             list.add(target, item)
             dockApps = list
         } else {
-            val list = gridApps.toMutableList()
+            val list = drawerApps.toMutableList()
             val index = list.indexOfFirst { it.packageName == session.packageName }
             if (index == -1) return
             val target = (index + delta).coerceIn(0, list.lastIndex)
             if (target == index) return
             val item = list.removeAt(index)
             list.add(target, item)
-            gridApps = list
+            drawerApps = list
         }
     }
 
@@ -228,28 +243,56 @@ class MainActivity : ComponentActivity() {
         if (session.isInDock) {
             preferences.savePinnedPackages(dockApps.map { it.packageName })
         } else {
-            preferences.saveGridOrderPackages(gridApps.map { it.packageName })
+            preferences.saveGridOrderPackages(drawerApps.map { it.packageName })
         }
         reorderSession = null
         reorderOriginalDock = null
-        reorderOriginalGrid = null
+        reorderOriginalDrawer = null
     }
 
     private fun cancelReorderMode() {
         reorderOriginalDock?.let { dockApps = it }
-        reorderOriginalGrid?.let { gridApps = it }
+        reorderOriginalDrawer?.let { drawerApps = it }
         reorderSession = null
         reorderOriginalDock = null
-        reorderOriginalGrid = null
+        reorderOriginalDrawer = null
     }
 
-    // --- App actions ---
+    // --- App & Watch History deep-link launching ---
 
     private fun launchApp(app: AppInfo) {
         runCatching {
             startActivity(app.launchIntent)
         }.onFailure {
             Toast.makeText(this, "Nepavyko paleisti ${app.label}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchWatchHistoryItem(item: WatchHistoryItem) {
+        val launched = runCatching {
+            val parsed = Intent.parseUri(item.intentUri, Intent.URI_INTENT_SCHEME).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(parsed)
+        }.isSuccess
+
+        if (!launched) {
+            val fallbackUriLaunched = runCatching {
+                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(item.intentUri)).apply {
+                    setPackage(item.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(viewIntent)
+            }.isSuccess
+
+            if (!fallbackUriLaunched) {
+                val app = allInstalledApps.firstOrNull { it.packageName == item.packageName }
+                if (app != null) {
+                    launchApp(app)
+                } else {
+                    Toast.makeText(this, "Nepavyko atidaryti „${item.title}“", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 

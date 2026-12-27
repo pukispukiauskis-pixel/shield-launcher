@@ -11,39 +11,42 @@ import androidx.compose.ui.unit.sp
 
 object ShieldColors {
     val PureBlack = Color(0xFF000000)
-    val DeepBackdrop = Color(0xFF07080C)
+    val DeepBackdrop = Color(0xFF06070B)
 
-    // Warm frosted dark-glass surfaces
-    val DockGlass = Color(0x8A111218)
-    val PillGlass = Color(0x7A14151C)
-    val PillGlassFocused = Color(0xB826211A)
-    val ModalGlass = Color(0xE013141B)
-    val TileSurface = Color(0xCC161820)
+    // Frosted OLED dark-glass surfaces
+    val DockGlass = Color(0x8C0E1016)
+    val StripGlass = Color(0x800D0F16)
+    val DrawerScrim = Color(0xEB08090E)
+    val PillGlass = Color(0x7812141B)
+    val PillGlassFocused = Color(0xC22A1A0C)
+    val ModalGlass = Color(0xE812131A)
+    val TileSurface = Color(0xCC15171F)
 
     // Glass hairline borders
     val GlassBorder = Color(0x2EFFFFFF)
-    val GlassHighlight = Color(0x1CFFE8C2)
+    val GlassHighlight = Color(0x22FFD699)
 
-    // Warm golden-amber focus & update accents
-    val AmberPrimary = Color(0xFFF5B041)
-    val AmberBright = Color(0xFFFDE68A)
-    val AmberGlow = Color(0x88F59E0B)
-    val AmberFill = Color(0x36F59E0B)
-    val AmberBorder = Color(0xF5FBBF24)
+    // Glowing warm orange-amber focus accents
+    val FocusOrange = Color(0xFFFF8C24)
+    val AmberPrimary = Color(0xFFF59E0B)
+    val AmberBright = Color(0xFFFFD88A)
+    val AmberGlow = Color(0x9EFF8010)
+    val AmberFill = Color(0x38FF8C24)
+    val AmberBorder = Color(0xFAFF962E)
 
     // Status tints
     val OnlineGreen = Color(0xFF4ADE80)
     val OfflineRed = Color(0xFFF87171)
 
     // Typography hierarchy
-    val TextPrimary = Color(0xFFF9F7F4)
-    val TextSecondary = Color(0xCCDAD5CC)
-    val TextMuted = Color(0x94B5AEA3)
+    val TextPrimary = Color(0xFFFFFFFF)
+    val TextSecondary = Color(0xD9E4E0D8)
+    val TextMuted = Color(0x9EBAB3A8)
 }
 
 private val ShieldDarkColorScheme = darkColorScheme(
-    primary = ShieldColors.AmberPrimary,
-    onPrimary = Color(0xFF1A1205),
+    primary = ShieldColors.FocusOrange,
+    onPrimary = Color(0xFF1A0E03),
     background = ShieldColors.DeepBackdrop,
     onBackground = ShieldColors.TextPrimary,
     surface = ShieldColors.TileSurface,
@@ -54,8 +57,8 @@ private val ShieldDarkColorScheme = darkColorScheme(
 
 private val ShieldTypography = Typography(
     displaySmall = TextStyle(
-        fontSize = 42.sp,
-        fontWeight = FontWeight.ExtraLight,
+        fontSize = 46.sp,
+        fontWeight = FontWeight.Bold,
         letterSpacing = (-1.0).sp,
         color = ShieldColors.TextPrimary,
     ),

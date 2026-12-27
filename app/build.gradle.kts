@@ -120,6 +120,10 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
 
+    // Android TV Watch Next / Preview Programs provider & async poster thumbnails
+    implementation("androidx.tvprovider:tvprovider:1.0.0")
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

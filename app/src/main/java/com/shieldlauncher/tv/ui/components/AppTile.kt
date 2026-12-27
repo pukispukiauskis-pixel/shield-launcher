@@ -52,6 +52,8 @@ fun AppTile(
     showLabelBelow: Boolean = true,
     isReordering: Boolean = false,
     onFocusedChanged: (Boolean) -> Unit = {},
+    onDpadDown: (() -> Boolean)? = null,
+    onDpadUp: (() -> Boolean)? = null,
     onReorderMove: ((delta: Int) -> Unit)? = null,
     onReorderConfirm: (() -> Unit)? = null,
     onReorderCancel: (() -> Unit)? = null,
@@ -78,7 +80,7 @@ fun AppTile(
     val borderColor by animateColorAsState(
         targetValue = when {
             isReordering -> ShieldColors.AmberBright
-            isFocused -> ShieldColors.AmberBorder
+            isFocused -> ShieldColors.FocusOrange
             else -> ShieldColors.GlassBorder
         },
         label = "tileBorder",
@@ -88,7 +90,7 @@ fun AppTile(
         label = "tileLabel",
     )
 
-    val tileShape = RoundedCornerShape(15.dp)
+    val tileShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = modifier
@@ -125,6 +127,8 @@ fun AppTile(
                     },
                     onClick = { onLaunch(app) },
                     onLongClick = { onLongPress(app) },
+                    onDpadDown = onDpadDown,
+                    onDpadUp = onDpadUp,
                     isReordering = isReordering,
                     onReorderMove = onReorderMove,
                     onReorderConfirm = onReorderConfirm,
@@ -140,7 +144,6 @@ fun AppTile(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                // Warm dark frosted fallback card for apps without a 16:9 TV banner
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -159,7 +162,7 @@ fun AppTile(
                             bitmap = app.iconBitmap,
                             contentDescription = app.label,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(42.dp),
                         )
                     } else {
                         Text(
@@ -172,7 +175,6 @@ fun AppTile(
                 }
             }
 
-            // Warm subtle glass sheen when focused
             if (highlighted) {
                 Box(
                     modifier = Modifier
@@ -182,27 +184,26 @@ fun AppTile(
                                 colors = listOf(
                                     ShieldColors.AmberBright.copy(alpha = 0.14f),
                                     Color.Transparent,
-                                    ShieldColors.AmberPrimary.copy(alpha = 0.10f),
+                                    ShieldColors.FocusOrange.copy(alpha = 0.10f),
                                 ),
                             ),
                         ),
                 )
             }
 
-            // Interactive reorder mode indicator overlay
             if (isReordering) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 6.dp)
+                        .padding(bottom = 5.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xD91A1308))
-                        .border(1.dp, ShieldColors.AmberPrimary, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                        .background(Color(0xD91A1206))
+                        .border(1.dp, ShieldColors.FocusOrange, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = "◀  Perkelti  ▶",
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = ShieldColors.AmberBright,
                     )
@@ -211,7 +212,7 @@ fun AppTile(
         }
 
         if (showLabelBelow) {
-            Spacer(modifier = Modifier.height(7.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = app.label,
                 fontSize = 12.sp,

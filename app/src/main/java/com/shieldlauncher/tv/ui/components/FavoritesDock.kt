@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,18 +38,23 @@ import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 
 /**
- * Apple TV 4K inspired frosted translucent dark-glass bottom dock bar with 6 wide rounded tiles.
- * Shows the focused app's name cleanly above the dock (or reorder mode hint when moving a tile).
+ * Compact frosted-glass horizontal bottom dock holding 6 favorite apps,
+ * plus a subtle "↓ Visos programėlės (N)" hint underneath.
  */
 @Composable
 fun FavoritesDock(
     dockApps: List<AppInfo>,
+    totalVisibleAppsCount: Int,
     focusedDockApp: AppInfo?,
+    isHistoryStripVisible: Boolean,
     reorderingPackage: String?,
     reorderingLabel: String?,
+    historyFirstFocusRequester: FocusRequester,
     topBarFocusRequester: FocusRequester,
+    hasHistoryForPackage: (String) -> Boolean,
     focusRequesterFor: (String) -> FocusRequester,
     onDockAppFocused: (AppInfo?) -> Unit,
+    onOpenAllAppsDrawer: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onAppOptions: (AppInfo) -> Unit,
     onReorderMove: (Int) -> Unit,
@@ -55,36 +62,41 @@ fun FavoritesDock(
     onReorderCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dockShape = RoundedCornerShape(24.dp)
+    val dockShape = RoundedCornerShape(22.dp)
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        // Focused app name / reorder hint cleanly above the dock
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (reorderingPackage != null && reorderingLabel != null) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xB8241A0D))
-                        .border(1.dp, ShieldColors.AmberPrimary.copy(alpha = 0.75f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Perkėlimas: $reorderingLabel  ·  ◀ ▶ perkelti  ·  OK išsaugoti  ·  Atgal atšaukti",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = ShieldColors.AmberBright,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            } else {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Reorder mode hint OR subtle focused app label (hidden when WatchHistoryStrip already displays it)
+        if (reorderingPackage != null && reorderingLabel != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Start)
+                    .padding(start = 6.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xCC241508))
+                    .border(1.dp, ShieldColors.FocusOrange.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 13.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Perkėlimas: $reorderingLabel  ·  ◀ ▶ perkelti  ·  OK išsaugoti  ·  Atgal atšaukti",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ShieldColors.AmberBright,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else if (!isHistoryStripVisible) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 AnimatedContent(
                     targetState = focusedDockApp?.label.orEmpty(),
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -93,7 +105,7 @@ fun FavoritesDock(
                     if (title.isNotBlank()) {
                         Text(
                             text = title,
-                            fontSize = 18.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = 0.2.sp,
                             color = ShieldColors.TextPrimary,
@@ -103,11 +115,12 @@ fun FavoritesDock(
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(4.dp))
+        } else {
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Frosted dark-glass dock tray
+        // Compact frosted dark-glass dock tray
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -116,7 +129,7 @@ fun FavoritesDock(
                     Brush.verticalGradient(
                         colors = listOf(
                             ShieldColors.DockGlass,
-                            Color(0x9E0C0D12),
+                            Color(0xA80B0C11),
                         ),
                     ),
                 )
@@ -130,7 +143,7 @@ fun FavoritesDock(
                     ),
                     shape = dockShape,
                 )
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -142,11 +155,13 @@ fun FavoritesDock(
                     if (app != null) {
                         key(app.packageName) {
                             val isMovingThis = reorderingPackage == app.packageName
+                            val appHasHistory = hasHistoryForPackage(app.packageName)
+
                             AppTile(
                                 app = app,
                                 onLaunch = onLaunchApp,
                                 onLongPress = onAppOptions,
-                                focusScale = 1.09f,
+                                focusScale = 1.08f,
                                 showLabelBelow = false,
                                 isReordering = isMovingThis,
                                 onFocusedChanged = { focused ->
@@ -156,8 +171,11 @@ fun FavoritesDock(
                                         onDockAppFocused(null)
                                     }
                                 },
+                                onDpadDown = {
+                                    onOpenAllAppsDrawer()
+                                    true
+                                },
                                 onReorderMove = { delta ->
-                                    // Dock is a single row: only left/right swaps apply
                                     if (delta == -1 || delta == 1) onReorderMove(delta)
                                 },
                                 onReorderConfirm = onReorderConfirm,
@@ -166,7 +184,11 @@ fun FavoritesDock(
                                 focusModifier = Modifier
                                     .focusRequester(focusRequesterFor(app.packageName))
                                     .focusProperties {
-                                        up = topBarFocusRequester
+                                        up = if (isHistoryStripVisible && appHasHistory) {
+                                            historyFirstFocusRequester
+                                        } else {
+                                            topBarFocusRequester
+                                        }
                                     },
                             )
                         }
@@ -176,12 +198,28 @@ fun FavoritesDock(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(7.dp))
+
+        // Subtle "↓ Visos programėlės (N)" hint below the dock
+        Text(
+            text = "↓  Visos programėlės ($totalVisibleAppsCount)",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.3.sp,
+            color = ShieldColors.TextMuted.copy(alpha = 0.85f),
+            modifier = Modifier
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { onOpenAllAppsDrawer() })
+                }
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+        )
     }
 }
 
 @Composable
 private fun EmptyDockSlot(modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()

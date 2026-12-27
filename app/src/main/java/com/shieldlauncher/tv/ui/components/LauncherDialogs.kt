@@ -156,7 +156,7 @@ fun LauncherSettingsDialog(
     }
 
     val backgroundLabel = when (backgroundSelection.mode) {
-        BackgroundMode.DEFAULT_GIF -> "Audros GIF (numatytasis)"
+        BackgroundMode.DEFAULT_STORM -> "Audros fonas (4K OLED)"
         BackgroundMode.PURE_BLACK -> "Gryna juoda"
         BackgroundMode.CUSTOM_URI -> "Pasirinktas iš saugyklos"
     }
@@ -303,12 +303,12 @@ fun BackgroundPickerDialog(
     ) {
         GlassModalSurface(
             title = "Pasirinkti foną",
-            subtitle = "Animuotas GIF pauzuojamas automatiškai išėjus iš paleidyklės",
+            subtitle = "Fono animacija automatiškai sustabdoma išėjus iš paleidyklės",
         ) {
             ModalActionRow(
-                label = "Audros GIF (numatytasis)",
-                detail = if (currentSelection.mode == BackgroundMode.DEFAULT_GIF) "Aktyvus" else "Integruotas animuotas fonas",
-                accent = currentSelection.mode == BackgroundMode.DEFAULT_GIF,
+                label = "Audros fonas (numatytasis 4K)",
+                detail = if (currentSelection.mode == BackgroundMode.DEFAULT_STORM) "Aktyvus" else "60 FPS subtilus judėjimas ir žaibo švytėjimas",
+                accent = currentSelection.mode == BackgroundMode.DEFAULT_STORM,
                 onClick = {
                     onSelectDefaultGif()
                     onDismiss()

@@ -1,24 +1,14 @@
 package com.shieldlauncher.tv.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -26,31 +16,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.WatchHistoryItem
 import com.shieldlauncher.tv.data.WeatherInfo
+import com.shieldlauncher.tv.ui.components.AllAppsDrawerOverlay
 import com.shieldlauncher.tv.ui.components.AppOptionsDialog
-import com.shieldlauncher.tv.ui.components.AppTile
 import com.shieldlauncher.tv.ui.components.BackgroundPickerDialog
 import com.shieldlauncher.tv.ui.components.FavoritesDock
 import com.shieldlauncher.tv.ui.components.HiddenAppsDialog
 import com.shieldlauncher.tv.ui.components.LauncherSettingsDialog
 import com.shieldlauncher.tv.ui.components.TopBar
 import com.shieldlauncher.tv.ui.components.WallpaperBackground
-import com.shieldlauncher.tv.ui.theme.ShieldColors
+import com.shieldlauncher.tv.ui.components.WatchHistoryStrip
 import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-private const val GRID_COLUMNS = 5
-private const val GRID_FIRST_LAZY_INDEX = 3 // 0=hero_spacer, 1=favorites_dock, 2=all_apps_header
 
 data class ReorderSession(
     val packageName: String,
@@ -64,8 +48,9 @@ fun LauncherScreen(
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     dockApps: List<AppInfo>,
-    gridApps: List<AppInfo>,
+    drawerApps: List<AppInfo>,
     hiddenApps: List<AppInfo>,
+    watchHistoryByPackage: Map<String, List<WatchHistoryItem>>,
     updateState: UpdateUiState,
     reorderSession: ReorderSession?,
     onStartReorder: (app: AppInfo, isInDock: Boolean) -> Unit,
@@ -73,13 +58,14 @@ fun LauncherScreen(
     onReorderConfirm: () -> Unit,
     onReorderCancel: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
+    onLaunchWatchHistoryItem: (WatchHistoryItem) -> Unit,
     onTogglePin: (AppInfo) -> Unit,
     onHideApp: (AppInfo) -> Unit,
     onRestoreHiddenApp: (AppInfo) -> Unit,
     onRestoreAllHiddenApps: () -> Unit,
     onUninstallApp: (AppInfo) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
-    onSelectDefaultGif: () -> Unit,
+    onSelectDefaultStorm: () -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickBackgroundFromStorage: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
@@ -87,65 +73,81 @@ fun LauncherScreen(
     onCheckUpdates: () -> Unit,
     onInstallUpdate: (ReleaseInfo) -> Unit,
 ) {
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     val settingsFocusRequester = remember { FocusRequester() }
-    val tileFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    fun requesterFor(packageName: String): FocusRequester {
-        return tileFocusRequesters.getOrPut(packageName) { FocusRequester() }
+    val historyFirstFocusRequester = remember { FocusRequester() }
+    val dockFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val drawerFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+
+    fun dockRequesterFor(packageName: String): FocusRequester {
+        return dockFocusRequesters.getOrPut(packageName) { FocusRequester() }
+    }
+
+    fun drawerRequesterFor(packageName: String): FocusRequester {
+        return drawerFocusRequesters.getOrPut(packageName) { FocusRequester() }
     }
 
     var focusedDockApp by remember { mutableStateOf<AppInfo?>(null) }
+    var activeHistoryApp by remember { mutableStateOf<AppInfo?>(null) }
+    var isHistoryStripFocused by remember { mutableStateOf(false) }
+
+    var showAllAppsDrawer by remember { mutableStateOf(false) }
     var selectedAppForOptions by remember { mutableStateOf<Pair<AppInfo, Boolean>?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showBackgroundDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
-    val primaryContentFocusRequester: FocusRequester? = when {
-        dockApps.isNotEmpty() -> requesterFor(dockApps.first().packageName)
-        gridApps.isNotEmpty() -> requesterFor(gridApps.first().packageName)
-        else -> null
+    val activeDockTarget: AppInfo? = focusedDockApp ?: activeHistoryApp ?: dockApps.firstOrNull()
+    val activeDockFocusRequester: FocusRequester? = activeDockTarget?.let { dockRequesterFor(it.packageName) }
+
+    // Contextual watch history for the currently selected dock app (completely hidden if empty or drawer open)
+    val contextualHistoryItems: List<WatchHistoryItem> = remember(activeHistoryApp?.packageName, watchHistoryByPackage) {
+        val pkg = activeHistoryApp?.packageName ?: return@remember emptyList()
+        watchHistoryByPackage[pkg].orEmpty()
+    }
+    val showHistoryStrip = !showAllAppsDrawer &&
+        reorderSession == null &&
+        contextualHistoryItems.isNotEmpty()
+
+    fun focusDockTile(targetApp: AppInfo? = activeDockTarget) {
+        val app = targetApp ?: dockApps.firstOrNull()
+        scope.launch {
+            delay(28L)
+            if (app != null) {
+                focusedDockApp = app
+                activeHistoryApp = app
+                runCatching { dockRequesterFor(app.packageName).requestFocus() }
+            } else {
+                runCatching { settingsFocusRequester.requestFocus() }
+            }
+        }
     }
 
-    // Focus first dock tile (or fallback to first grid tile / settings pill if dock is empty)
-    LaunchedEffect(dockApps.firstOrNull()?.packageName, gridApps.firstOrNull()?.packageName) {
+    // Focus first dock tile automatically on launch (fallback to Settings pill if dock is empty)
+    LaunchedEffect(dockApps.firstOrNull()?.packageName) {
         if (!hasRequestedInitialFocus) {
             val firstDock = dockApps.firstOrNull()
-            val firstGrid = gridApps.firstOrNull()
-            when {
-                firstDock != null -> {
-                    hasRequestedInitialFocus = true
-                    focusedDockApp = firstDock
-                    runCatching { requesterFor(firstDock.packageName).requestFocus() }
-                }
-
-                firstGrid != null -> {
-                    hasRequestedInitialFocus = true
-                    runCatching { requesterFor(firstGrid.packageName).requestFocus() }
-                }
+            if (firstDock != null) {
+                hasRequestedInitialFocus = true
+                focusedDockApp = firstDock
+                activeHistoryApp = firstDock
+                delay(24L)
+                runCatching { dockRequesterFor(firstDock.packageName).requestFocus() }
             }
         }
     }
 
-    // Keep focus firmly attached to the moving tile during Reorder Mode (and scroll if row changed)
-    LaunchedEffect(reorderSession?.packageName, dockApps, gridApps) {
+    // Keep focus locked to the moving dock tile during Dock Reorder Mode
+    LaunchedEffect(reorderSession?.packageName, dockApps) {
         val session = reorderSession ?: return@LaunchedEffect
-        if (session.isInDock) {
-            listState.animateScrollToItem(0)
-        } else {
-            val indexInGrid = gridApps.indexOfFirst { it.packageName == session.packageName }
-            if (indexInGrid >= 0) {
-                val targetRow = indexInGrid / GRID_COLUMNS
-                listState.animateScrollToItem(GRID_FIRST_LAZY_INDEX + targetRow)
-            }
-        }
+        if (!session.isInDock) return@LaunchedEffect
         delay(24L)
-        runCatching { requesterFor(session.packageName).requestFocus() }
+        runCatching { dockRequesterFor(session.packageName).requestFocus() }
     }
 
-    // Back button behavior for Home launcher
+    // Back button behavior across overlays, drawer, history strip, and dock
     BackHandler(enabled = true) {
         when {
             reorderSession != null -> onReorderCancel()
@@ -153,189 +155,137 @@ fun LauncherScreen(
             showBackgroundDialog -> showBackgroundDialog = false
             showHiddenAppsDialog -> showHiddenAppsDialog = false
             showSettingsDialog -> showSettingsDialog = false
+            showAllAppsDrawer -> {
+                showAllAppsDrawer = false
+                focusDockTile()
+            }
+
+            isHistoryStripFocused -> {
+                isHistoryStripFocused = false
+                focusDockTile()
+            }
+
             else -> {
-                scope.launch {
-                    listState.animateScrollToItem(0)
-                    val target = primaryContentFocusRequester ?: settingsFocusRequester
-                    runCatching { target.requestFocus() }
-                }
+                focusDockTile(dockApps.firstOrNull())
             }
         }
     }
 
-    val gridRows = remember(gridApps) { gridApps.chunked(GRID_COLUMNS) }
-
     Box(modifier = Modifier.fillMaxSize()) {
+        // Layer 0: 4K OLED storm background with 60 FPS subtle Ken Burns & lightning flash glow
         WallpaperBackground(selection = backgroundSelection)
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar pinned outside LazyColumn so it is ALWAYS composed and reachable via D-pad Up
-            TopBar(
-                weather = weather,
-                networkStatus = networkStatus,
-                updateState = updateState,
-                settingsFocusRequester = settingsFocusRequester,
-                downFocusRequester = primaryContentFocusRequester,
-                onUpdateBadgeClick = onInstallUpdate,
-                onNetworkClick = onOpenNetworkSettings,
-                onSettingsClick = { showSettingsDialog = true },
-                modifier = Modifier.padding(
-                    start = 44.dp,
-                    end = 44.dp,
-                    top = 24.dp,
-                    bottom = 6.dp,
-                ),
+        // Layer 1: Minimalist Top Bar (Top-Left 3-line stack, Top-Right frosted pills)
+        TopBar(
+            weather = weather,
+            networkStatus = networkStatus,
+            updateState = updateState,
+            settingsFocusRequester = settingsFocusRequester,
+            downFocusRequester = if (showHistoryStrip) {
+                historyFirstFocusRequester
+            } else {
+                activeDockFocusRequester
+            },
+            onTopBarFocused = {
+                focusedDockApp = null
+                activeHistoryApp = null
+                isHistoryStripFocused = false
+            },
+            onUpdateBadgeClick = onInstallUpdate,
+            onNetworkClick = onOpenNetworkSettings,
+            onSettingsClick = { showSettingsDialog = true },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 44.dp, vertical = 22.dp),
+        )
+
+        // Center (80%+ of screen) stays completely open & unobstructed for the lightning strike & storm sky!
+
+        // Layer 2: Bottom Anchor — Contextual Watch History Strip + Compact 6-Slot Dock + All Apps Hint
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(start = 44.dp, end = 44.dp, bottom = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            WatchHistoryStrip(
+                visible = showHistoryStrip,
+                appLabel = activeHistoryApp?.label.orEmpty(),
+                items = contextualHistoryItems,
+                firstItemFocusRequester = historyFirstFocusRequester,
+                topBarFocusRequester = settingsFocusRequester,
+                returnToDockFocusRequester = activeDockFocusRequester,
+                onHistoryFocusedChanged = { focused ->
+                    isHistoryStripFocused = focused
+                },
+                onItemClick = onLaunchWatchHistoryItem,
             )
 
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(
-                    start = 44.dp,
-                    end = 44.dp,
-                    top = 0.dp,
-                    bottom = 48.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                // 0. Open hero viewport so the animated storm GIF shines above the dock
-                item(key = "hero_spacer") {
-                    Spacer(modifier = Modifier.height(162.dp))
-                }
-
-                // 1. Bottom Frosted Dark-Glass 6-Slot Dock
-                item(key = "favorites_dock") {
-                    FavoritesDock(
-                        dockApps = dockApps,
-                        focusedDockApp = focusedDockApp,
-                        reorderingPackage = reorderSession?.takeIf { it.isInDock }?.packageName,
-                        reorderingLabel = reorderSession?.takeIf { it.isInDock }?.label,
-                        topBarFocusRequester = settingsFocusRequester,
-                        focusRequesterFor = ::requesterFor,
-                        onDockAppFocused = { focused ->
-                            focusedDockApp = focused
-                            if (focused != null && listState.firstVisibleItemIndex > 0) {
-                                scope.launch { listState.animateScrollToItem(0) }
-                            }
-                        },
-                        onLaunchApp = onLaunchApp,
-                        onAppOptions = { app -> selectedAppForOptions = app to true },
-                        onReorderMove = onReorderMove,
-                        onReorderConfirm = onReorderConfirm,
-                        onReorderCancel = onReorderCancel,
-                    )
-                }
-
-                // 2. All other installed Android TV apps header (revealed on D-pad Down)
-                item(key = "all_apps_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 24.dp, start = 6.dp, end = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val headerText = if (reorderSession != null && !reorderSession.isInDock) {
-                            "Perkėlimas: ${reorderSession.label}  ·  ◀ ▶ ▲ ▼ perkelti  ·  OK išsaugoti  ·  Atgal atšaukti"
-                        } else {
-                            "Visos programėlės"
-                        }
-                        Text(
-                            text = headerText,
-                            fontSize = if (reorderSession != null && !reorderSession.isInDock) 13.sp else 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (reorderSession != null && !reorderSession.isInDock) {
-                                ShieldColors.AmberBright
-                            } else {
-                                ShieldColors.TextSecondary
-                            },
-                        )
-                        if (reorderSession == null || reorderSession.isInDock) {
-                            Text(
-                                text = "${gridApps.size} programėlių",
-                                fontSize = 12.sp,
-                                color = ShieldColors.TextMuted,
-                            )
-                        }
+            FavoritesDock(
+                dockApps = dockApps,
+                totalVisibleAppsCount = drawerApps.size,
+                focusedDockApp = focusedDockApp,
+                isHistoryStripVisible = showHistoryStrip,
+                reorderingPackage = reorderSession?.takeIf { it.isInDock }?.packageName,
+                reorderingLabel = reorderSession?.takeIf { it.isInDock }?.label,
+                historyFirstFocusRequester = historyFirstFocusRequester,
+                topBarFocusRequester = settingsFocusRequester,
+                hasHistoryForPackage = { pkg -> !watchHistoryByPackage[pkg].isNullOrEmpty() },
+                focusRequesterFor = ::dockRequesterFor,
+                onDockAppFocused = { app ->
+                    focusedDockApp = app
+                    if (app != null) {
+                        activeHistoryApp = app
+                        isHistoryStripFocused = false
                     }
-                }
-
-                // 3+. Scrollable 5-column grid of all other installed Android TV apps
-                if (gridRows.isEmpty()) {
-                    item(key = "empty_grid") {
-                        Text(
-                            text = if (dockApps.isEmpty()) {
-                                "Kraunamos programėlės…"
-                            } else {
-                                "Visos matomos programėlės jau yra pagrindinėje juostoje."
-                            },
-                            fontSize = 13.sp,
-                            color = ShieldColors.TextMuted,
-                            modifier = Modifier.padding(start = 6.dp, top = 6.dp),
-                        )
-                    }
-                } else {
-                    itemsIndexed(
-                        items = gridRows,
-                        key = { rowIndex, _ -> "grid_row_$rowIndex" },
-                    ) { rowIndex, rowApps ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            for (col in 0 until GRID_COLUMNS) {
-                                val app = rowApps.getOrNull(col)
-                                if (app != null) {
-                                    key(app.packageName) {
-                                        val isMovingThis =
-                                            reorderSession != null &&
-                                                !reorderSession.isInDock &&
-                                                reorderSession.packageName == app.packageName
-                                        val upModifier = if (rowIndex == 0 && dockApps.isEmpty()) {
-                                            Modifier.focusProperties { up = settingsFocusRequester }
-                                        } else {
-                                            Modifier
-                                        }
-                                        AppTile(
-                                            app = app,
-                                            onLaunch = onLaunchApp,
-                                            onLongPress = { target -> selectedAppForOptions = target to false },
-                                            focusScale = 1.07f,
-                                            showLabelBelow = true,
-                                            isReordering = isMovingThis,
-                                            onReorderMove = onReorderMove,
-                                            onReorderConfirm = onReorderConfirm,
-                                            onReorderCancel = onReorderCancel,
-                                            modifier = Modifier.weight(1f),
-                                            focusModifier = Modifier
-                                                .focusRequester(requesterFor(app.packageName))
-                                                .then(upModifier),
-                                        )
-                                    }
-                                } else {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                },
+                onOpenAllAppsDrawer = {
+                    showAllAppsDrawer = true
+                },
+                onLaunchApp = onLaunchApp,
+                onAppOptions = { app -> selectedAppForOptions = app to true },
+                onReorderMove = onReorderMove,
+                onReorderConfirm = onReorderConfirm,
+                onReorderCancel = onReorderCancel,
+            )
         }
+
+        // Layer 3: Full All Apps Drawer Overlay (opened via D-pad DOWN from dock, closed via BACK / UP)
+        AllAppsDrawerOverlay(
+            visible = showAllAppsDrawer,
+            apps = drawerApps,
+            reorderSession = reorderSession,
+            focusRequesterFor = ::drawerRequesterFor,
+            onCloseDrawer = {
+                showAllAppsDrawer = false
+                focusDockTile()
+            },
+            onLaunchApp = { app ->
+                showAllAppsDrawer = false
+                onLaunchApp(app)
+            },
+            onAppOptions = { app ->
+                val isPinned = dockApps.any { it.packageName == app.packageName }
+                selectedAppForOptions = app to isPinned
+            },
+            onReorderMove = onReorderMove,
+            onReorderConfirm = onReorderConfirm,
+            onReorderCancel = onReorderCancel,
+        )
     }
 
     // Long-press OK glass context menu
     val optionsPair = selectedAppForOptions
     if (optionsPair != null) {
-        val (targetApp, isInDock) = optionsPair
-        val canMove = if (isInDock) dockApps.size > 1 else gridApps.size > 1
+        val (targetApp, isPinnedInDock) = optionsPair
+        val moveInDock = !showAllAppsDrawer && isPinnedInDock
+        val canMove = if (moveInDock) dockApps.size > 1 else drawerApps.size > 1
         AppOptionsDialog(
             app = targetApp,
-            isPinnedInDock = isInDock,
+            isPinnedInDock = isPinnedInDock,
             canMove = canMove,
-            onStartMove = { onStartReorder(targetApp, isInDock) },
+            onStartMove = { onStartReorder(targetApp, moveInDock) },
             onTogglePin = { onTogglePin(targetApp) },
             onHideApp = { onHideApp(targetApp) },
             onUninstallApp = { onUninstallApp(targetApp) },
@@ -363,7 +313,7 @@ fun LauncherScreen(
     if (showBackgroundDialog) {
         BackgroundPickerDialog(
             currentSelection = backgroundSelection,
-            onSelectDefaultGif = onSelectDefaultGif,
+            onSelectDefaultGif = onSelectDefaultStorm,
             onSelectPureBlack = onSelectPureBlack,
             onPickFromStorage = onPickBackgroundFromStorage,
             onDismiss = { showBackgroundDialog = false },

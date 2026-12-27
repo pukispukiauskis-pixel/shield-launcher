@@ -18,7 +18,8 @@ import androidx.compose.ui.input.pointer.pointerInput
  * Single-target D-pad friendly modifier supporting:
  * - Short-press OK/Enter -> [onClick] (only fires if this element received the matching ACTION_DOWN)
  * - Long-press OK/Enter or Menu key -> [onLongClick]
- * - Pointer/mouse tap & long-press via [pointerInput] (without adding a duplicate focus target)
+ * - Optional [onDpadDown] / [onDpadUp] interception (e.g., opening/closing the All Apps drawer)
+ * - Pointer/mouse tap & long-press via [pointerInput] without adding a duplicate focus target
  * - Interactive Reorder Mode ([isReordering] = true):
  *   Left/Right/Up/Down swap positions, OK confirms, Back cancels.
  */
@@ -26,6 +27,8 @@ fun Modifier.tvFocusableAction(
     onFocusChange: (Boolean) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    onDpadDown: (() -> Boolean)? = null,
+    onDpadUp: (() -> Boolean)? = null,
     isReordering: Boolean = false,
     onReorderMove: ((delta: Int) -> Unit)? = null,
     onReorderConfirm: (() -> Unit)? = null,
@@ -37,6 +40,8 @@ fun Modifier.tvFocusableAction(
 
     val latestOnClick by rememberUpdatedState(onClick)
     val latestOnLongClick by rememberUpdatedState(onLongClick)
+    val latestOnDpadDown by rememberUpdatedState(onDpadDown)
+    val latestOnDpadUp by rememberUpdatedState(onDpadUp)
     val latestIsReordering by rememberUpdatedState(isReordering)
     val latestOnReorderMove by rememberUpdatedState(onReorderMove)
     val latestOnReorderConfirm by rememberUpdatedState(onReorderConfirm)
@@ -122,6 +127,24 @@ fun Modifier.tvFocusableAction(
                     }
                 }
                 return@onPreviewKeyEvent true
+            }
+
+            if (native.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                native.action == KeyEvent.ACTION_DOWN &&
+                latestOnDpadDown != null
+            ) {
+                if (latestOnDpadDown?.invoke() == true) {
+                    return@onPreviewKeyEvent true
+                }
+            }
+
+            if (native.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+                native.action == KeyEvent.ACTION_DOWN &&
+                latestOnDpadUp != null
+            ) {
+                if (latestOnDpadUp?.invoke() == true) {
+                    return@onPreviewKeyEvent true
+                }
             }
 
             if (native.keyCode == KeyEvent.KEYCODE_MENU &&

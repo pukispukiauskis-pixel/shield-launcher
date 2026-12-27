@@ -15,7 +15,7 @@ object LauncherDefaults {
 }
 
 enum class BackgroundMode {
-    DEFAULT_GIF,
+    DEFAULT_STORM,
     PURE_BLACK,
     CUSTOM_URI,
 }
