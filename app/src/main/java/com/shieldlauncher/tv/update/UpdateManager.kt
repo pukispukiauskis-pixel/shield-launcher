@@ -1,8 +1,10 @@
 package com.shieldlauncher.tv.update
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.shieldlauncher.tv.BuildConfig
@@ -35,6 +37,26 @@ class UpdateManager(
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
     private var pendingInstallApk: Pair<ReleaseInfo, File>? = null
+    private var lastCheckElapsedMs: Long = 0L
+
+    /**
+     * Automatically re-checks GitHub Releases on launcher resume if enough time has elapsed
+     * (important for a singleTask Home launcher whose onCreate only runs once per boot).
+     */
+    suspend fun checkForUpdatesIfStale(minIntervalMs: Long = 15 * 60 * 1000L) {
+        val current = _state.value
+        if (current is UpdateUiState.Checking ||
+            current is UpdateUiState.Downloading ||
+            current is UpdateUiState.Installing ||
+            current is UpdateUiState.NeedsInstallPermission
+        ) {
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (lastCheckElapsedMs == 0L || (now - lastCheckElapsedMs) >= minIntervalMs) {
+            checkForUpdates(silentOnFailure = true)
+        }
+    }
 
     suspend fun checkForUpdates(silentOnFailure: Boolean = true) {
         val currentState = _state.value
@@ -47,6 +69,7 @@ class UpdateManager(
 
         result.fold(
             onSuccess = { release ->
+                lastCheckElapsedMs = SystemClock.elapsedRealtime()
                 if (release != null &&
                     VersionComparator.isNewer(release.tagName, BuildConfig.VERSION_NAME)
                 ) {
@@ -157,6 +180,7 @@ class UpdateManager(
         )
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(apkUri, "application/vnd.android.package-archive")
+            clipData = ClipData.newRawUri("", apkUri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -175,9 +199,11 @@ class UpdateManager(
             "https://api.github.com/repos/${LauncherDefaults.GITHUB_OWNER}/${LauncherDefaults.GITHUB_REPO}/releases/latest"
         val connection = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            useCaches = false
             connectTimeout = 10_000
             readTimeout = 10_000
             setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("Cache-Control", "no-cache")
             setRequestProperty("User-Agent", "ShieldLauncher/${BuildConfig.VERSION_NAME}")
         }
         try {
@@ -259,6 +285,7 @@ class UpdateManager(
         repeat(maxRedirects) {
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
+                useCaches = false
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 setRequestProperty("User-Agent", "ShieldLauncher/${BuildConfig.VERSION_NAME}")

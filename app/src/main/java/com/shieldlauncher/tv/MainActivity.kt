@@ -149,6 +149,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         updateManager.resumePendingInstallIfPermitted()
         refreshWatchHistory()
+        lifecycleScope.launch {
+            updateManager.checkForUpdatesIfStale()
+        }
     }
 
     private fun refreshApps() {
