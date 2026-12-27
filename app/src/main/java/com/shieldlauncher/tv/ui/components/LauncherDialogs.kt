@@ -53,9 +53,13 @@ private val TvDialogProperties = DialogProperties(
 fun AppOptionsDialog(
     app: AppInfo,
     isPinnedInDock: Boolean,
-    canMove: Boolean,
-    onStartMove: () -> Unit,
+    canMoveLeftInDock: Boolean,
+    canMoveRightInDock: Boolean,
+    canFreeReorder: Boolean,
     onTogglePin: () -> Unit,
+    onMoveLeftInDock: () -> Unit,
+    onMoveRightInDock: () -> Unit,
+    onStartFreeReorder: () -> Unit,
     onHideApp: () -> Unit,
     onUninstallApp: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -74,36 +78,57 @@ fun AppOptionsDialog(
             title = app.label,
             subtitle = app.packageName,
         ) {
-            if (canMove) {
-                ModalActionRow(
-                    label = "Perkelti",
-                    detail = "Keisti vietą su ◀ ▶ · OK išsaugoti · Atgal atšaukti",
-                    accent = true,
-                    onClick = {
-                        onDismiss()
-                        onStartMove()
-                    },
-                    focusModifier = Modifier.focusRequester(firstFocus),
-                )
-            }
-
             ModalActionRow(
-                label = if (isPinnedInDock) "Nuimti nuo juostos" else "Prisegti į pagrindinę juostą",
+                label = if (isPinnedInDock) "Pašalinti iš juostos" else "Pridėti į juostą",
                 detail = if (isPinnedInDock) {
-                    "Perkelti atgal į visų programėlių tinklelį"
+                    "Nuimti programėlę nuo apatinės 6 vietų juostos"
                 } else {
-                    "Pridėti į 6 vietų pagrindinę juostą"
+                    "Prisegti į apatinę 6 vietų pagrindinę juostą"
                 },
+                accent = true,
                 onClick = {
                     onDismiss()
                     onTogglePin()
                 },
-                focusModifier = if (!canMove) Modifier.focusRequester(firstFocus) else Modifier,
+                focusModifier = Modifier.focusRequester(firstFocus),
             )
 
+            if (isPinnedInDock && canMoveLeftInDock) {
+                ModalActionRow(
+                    label = "Perkelti kairėn",
+                    detail = "Pastumti viena vieta į kairę juostoje",
+                    onClick = {
+                        onDismiss()
+                        onMoveLeftInDock()
+                    },
+                )
+            }
+
+            if (isPinnedInDock && canMoveRightInDock) {
+                ModalActionRow(
+                    label = "Perkelti dešinėn",
+                    detail = "Pastumti viena vieta į dešinę juostoje",
+                    onClick = {
+                        onDismiss()
+                        onMoveRightInDock()
+                    },
+                )
+            }
+
+            if (!isPinnedInDock && canFreeReorder) {
+                ModalActionRow(
+                    label = "Perkelti",
+                    detail = "Keisti vietą tinklelyje su ◀ ▶ ▲ ▼ · OK išsaugoti",
+                    onClick = {
+                        onDismiss()
+                        onStartFreeReorder()
+                    },
+                )
+            }
+
             ModalActionRow(
-                label = "Paslėpti",
-                detail = "Paslėpti tik šioje paleidyklėje (galėsite atkurti nustatymuose)",
+                label = "Slėpti programėlę",
+                detail = "Paslėpti paleidyklėje (galėsite atkurti nustatymuose)",
                 onClick = {
                     onDismiss()
                     onHideApp()
@@ -270,7 +295,7 @@ fun LauncherSettingsDialog(
             )
 
             Text(
-                text = "Patarimas: ilgai paspauskite OK ant programėlės, kad ją perkeltumėte, prisegtumėte ar paslėptumėte.",
+                text = "Patarimas: ilgai paspauskite OK ant bet kurios programėlės, kad ją pridėtumėte, perkeltumėte ar paslėptumėte.",
                 fontSize = 11.sp,
                 color = ShieldColors.TextMuted,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -287,7 +312,7 @@ fun LauncherSettingsDialog(
 @Composable
 fun BackgroundPickerDialog(
     currentSelection: BackgroundSelection,
-    onSelectDefaultGif: () -> Unit,
+    onSelectDefaultStorm: () -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickFromStorage: () -> Unit,
     onDismiss: () -> Unit,
@@ -307,10 +332,10 @@ fun BackgroundPickerDialog(
         ) {
             ModalActionRow(
                 label = "Audros fonas (numatytasis 4K)",
-                detail = if (currentSelection.mode == BackgroundMode.DEFAULT_STORM) "Aktyvus" else "60 FPS subtilus judėjimas ir žaibo švytėjimas",
+                detail = if (currentSelection.mode == BackgroundMode.DEFAULT_STORM) "Aktyvus" else "60 FPS judėjimas ir realistiniai žaibai",
                 accent = currentSelection.mode == BackgroundMode.DEFAULT_STORM,
                 onClick = {
-                    onSelectDefaultGif()
+                    onSelectDefaultStorm()
                     onDismiss()
                 },
                 focusModifier = Modifier.focusRequester(firstFocus),
@@ -465,7 +490,7 @@ private fun ModalActionRow(
     val bgColor by animateColorAsState(
         targetValue = when {
             isFocused && destructive -> Color(0x55EF4444)
-            isFocused -> Color(0x38F5B041)
+            isFocused -> Color(0x38FF8C24)
             accent -> ShieldColors.AmberFill
             destructive -> Color(0x1FEF4444)
             else -> Color(0x18FFFFFF)
@@ -475,7 +500,7 @@ private fun ModalActionRow(
     val borderColor by animateColorAsState(
         targetValue = when {
             isFocused && destructive -> Color(0xFFF87171)
-            isFocused -> ShieldColors.AmberBorder
+            isFocused -> ShieldColors.FocusOrange
             else -> Color.Transparent
         },
         label = "modalRowBorder",

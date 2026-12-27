@@ -7,12 +7,12 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.widget.ImageView
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -33,10 +33,12 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -46,13 +48,107 @@ import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
+
+/**
+ * Normalized [0..1] segment of a procedural branching lightning bolt.
+ */
+data class LightningSegment(
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float,
+    val weight: Float,
+)
+
+data class LightningStrike(
+    val segments: List<LightningSegment>,
+    val originX: Float,
+    val originY: Float,
+    val endX: Float,
+    val endY: Float,
+)
+
+object LightningGenerator {
+
+    fun generateStrike(random: Random = Random.Default): LightningStrike {
+        // Strike originates in the brooding upper storm canopy and arcs toward the horizon
+        val originX = 0.18f + random.nextFloat() * 0.64f
+        val originY = 0.06f + random.nextFloat() * 0.14f
+        val endX = (originX + (random.nextFloat() - 0.5f) * 0.18f).coerceIn(0.12f, 0.88f)
+        val endY = 0.48f + random.nextFloat() * 0.12f
+
+        val segments = ArrayList<LightningSegment>(96)
+
+        fun subdivide(
+            ax: Float,
+            ay: Float,
+            bx: Float,
+            by: Float,
+            displacement: Float,
+            depth: Int,
+            weight: Float,
+        ) {
+            if (depth <= 0) {
+                segments.add(LightningSegment(ax, ay, bx, by, weight))
+                return
+            }
+
+            val jitterX = (random.nextFloat() - 0.5f) * 2f * displacement
+            val jitterY = (random.nextFloat() - 0.5f) * 0.30f * displacement
+            val mx = (0.5f * (ax + bx) + jitterX).coerceIn(0.02f, 0.98f)
+            val my = (0.5f * (ay + by) + jitterY).coerceIn(0.02f, 0.64f)
+
+            subdivide(ax, ay, mx, my, displacement * 0.54f, depth - 1, weight)
+            subdivide(mx, my, bx, by, displacement * 0.54f, depth - 1, weight * 0.92f)
+
+            // Spawn organic jagged side branches from upper/mid trunk
+            if (depth >= 2 && weight >= 0.40f && random.nextFloat() < 0.42f) {
+                val dir = if (random.nextBoolean()) 1f else -1f
+                val forkDx = dir * (0.045f + random.nextFloat() * 0.085f) * weight
+                val forkDy = (0.09f + random.nextFloat() * 0.15f) * weight
+                val fx = (mx + forkDx).coerceIn(0.04f, 0.96f)
+                val fy = (my + forkDy).coerceAtMost(0.62f)
+                subdivide(
+                    ax = mx,
+                    ay = my,
+                    bx = fx,
+                    by = fy,
+                    displacement = displacement * 0.52f,
+                    depth = (depth - 1).coerceAtLeast(2),
+                    weight = weight * 0.48f,
+                )
+            }
+        }
+
+        subdivide(
+            ax = originX,
+            ay = originY,
+            bx = endX,
+            by = endY,
+            displacement = 0.048f,
+            depth = 5,
+            weight = 1.0f,
+        )
+
+        return LightningStrike(
+            segments = segments,
+            originX = originX,
+            originY = originY,
+            endX = endX,
+            endY = endY,
+        )
+    }
+}
 
 /**
  * 4K OLED full-screen background renderer:
  * - [BackgroundMode.DEFAULT_STORM]: Full-resolution drawable-nodpi/background.jpg with
- *   hardware-efficient 60 FPS Compose Ken Burns breathing + subtle sky lightning flash glow
- *   (automatically paused when the launcher goes to background).
+ *   hardware-efficient 60 FPS Compose Ken Burns breathing + procedural branching Canvas lightning
+ *   strikes at random 7–15s intervals (automatically paused when the launcher goes to background).
  * - [BackgroundMode.PURE_BLACK]: True #000000 OLED black.
  * - [BackgroundMode.CUSTOM_URI]: Custom static image or animated GIF from Shield storage via native ImageDecoder.
  */
@@ -133,18 +229,45 @@ private fun DefaultStormBackground(
 
     val bitmap = stormBitmap ?: return
 
-    // Only run 60 FPS GPU animation while foregrounded (0% overhead when watching video)
+    // Procedural branching lightning state (random 7–15s interval, quick double-flicker)
+    var activeStrike by remember { mutableStateOf<LightningStrike?>(null) }
+    val strikeIntensity = remember { Animatable(0f) }
+
+    LaunchedEffect(animate) {
+        if (!animate) {
+            strikeIntensity.snapTo(0f)
+            activeStrike = null
+            return@LaunchedEffect
+        }
+
+        // First subtle strike ~4s after launch, then random every 7–15 seconds
+        delay(Random.nextLong(3_500L, 6_000L))
+        while (isActive) {
+            activeStrike = LightningGenerator.generateStrike()
+
+            // Quick realistic double-flicker: surge -> brief dip -> restrike -> soft decay
+            strikeIntensity.snapTo(0f)
+            strikeIntensity.animateTo(1.0f, tween(durationMillis = 45, easing = LinearEasing))
+            strikeIntensity.animateTo(0.20f, tween(durationMillis = 65, easing = LinearEasing))
+            strikeIntensity.animateTo(0.86f, tween(durationMillis = 42, easing = LinearEasing))
+            strikeIntensity.animateTo(0.0f, tween(durationMillis = 270, easing = FastOutSlowInEasing))
+            activeStrike = null
+
+            delay(Random.nextLong(7_000L, 15_001L))
+        }
+    }
+
+    // Hardware-accelerated 60 FPS ambient Ken Burns motion (paused automatically in background)
     val scale: Float
     val panX: Float
     val panY: Float
-    val lightningGlow: Float
 
     if (animate) {
         val transition = rememberInfiniteTransition(label = "oledStormAmbient")
 
         val animScale by transition.animateFloat(
             initialValue = 1.00f,
-            targetValue = 1.048f,
+            targetValue = 1.045f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 26_000, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse,
@@ -169,39 +292,18 @@ private fun DefaultStormBackground(
             ),
             label = "kenBurnsPanY",
         )
-        // Subtle organic double-flicker lightning glow in the sky every ~14 seconds
-        val animLightning by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 0f,
-            animationSpec = infiniteRepeatable(
-                animation = keyframes {
-                    durationMillis = 14_000
-                    0.00f at 0 using LinearEasing
-                    0.00f at 3800 using LinearEasing
-                    0.46f at 3920 using FastOutSlowInEasing
-                    0.12f at 4050 using LinearEasing
-                    0.34f at 4180 using FastOutSlowInEasing
-                    0.00f at 4580 using FastOutSlowInEasing
-                    0.00f at 9800 using LinearEasing
-                    0.22f at 9960 using FastOutSlowInEasing
-                    0.00f at 10550 using FastOutSlowInEasing
-                    0.00f at 14000 using LinearEasing
-                },
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "skyLightningFlash",
-        )
 
         scale = animScale
         panX = animPanX
         panY = animPanY
-        lightningGlow = animLightning
     } else {
         scale = 1.01f
         panX = 0f
         panY = 0f
-        lightningGlow = 0f
     }
+
+    val intensity = strikeIntensity.value
+    val strike = activeStrike
 
     Box(modifier = Modifier.fillMaxSize()) {
         Image(
@@ -218,51 +320,90 @@ private fun DefaultStormBackground(
                 },
         )
 
-        // Hardware-efficient subtle lightning illumination synced to the storm sky & bolt
-        if (lightningGlow > 0.005f) {
+        // Procedural branching lightning Canvas (zero draw overhead when calm)
+        if (strike != null && intensity > 0.005f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
 
-                // Bolt core atmospheric bloom (aligned to background.jpg's strike at ~40.5%, 48%)
-                val boltCenter = Offset(w * 0.405f, h * 0.48f)
-                val boltRadius = w * 0.30f
+                // 1. Subtle sky & storm canopy illumination around strike origin and horizon
+                val originCenter = Offset(w * strike.originX, h * (strike.originY + 0.08f))
+                val canopyRadius = w * 0.44f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFE6ECFF).copy(alpha = lightningGlow * 0.62f),
-                            Color(0xFFA7B4FF).copy(alpha = lightningGlow * 0.30f),
+                            Color(0xFFD0D9FF).copy(alpha = intensity * 0.28f),
+                            Color(0xFF7B8AE6).copy(alpha = intensity * 0.14f),
                             Color.Transparent,
                         ),
-                        center = boltCenter,
-                        radius = boltRadius,
+                        center = originCenter,
+                        radius = canopyRadius,
                     ),
-                    radius = boltRadius,
-                    center = boltCenter,
+                    radius = canopyRadius,
+                    center = originCenter,
                     blendMode = BlendMode.Screen,
                 )
 
-                // Soft thundercloud canopy illumination above the strike
-                val cloudCenter = Offset(w * 0.36f, h * 0.28f)
-                val cloudRadius = w * 0.44f
+                val horizonCenter = Offset(w * strike.endX, h * strike.endY)
+                val horizonRadius = w * 0.24f
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFB5C4FF).copy(alpha = lightningGlow * 0.32f),
-                            Color(0xFF7B8CD9).copy(alpha = lightningGlow * 0.14f),
+                            Color(0xFFE0D6FF).copy(alpha = intensity * 0.24f),
+                            Color(0xFF8C7FE0).copy(alpha = intensity * 0.10f),
                             Color.Transparent,
                         ),
-                        center = cloudCenter,
-                        radius = cloudRadius,
+                        center = horizonCenter,
+                        radius = horizonRadius,
                     ),
-                    radius = cloudRadius,
-                    center = cloudCenter,
+                    radius = horizonRadius,
+                    center = horizonCenter,
                     blendMode = BlendMode.Screen,
                 )
+
+                val outerWidthBase = 13.dp.toPx()
+                val midWidthBase = 5.5.dp.toPx()
+                val coreWidthBase = 2.0.dp.toPx()
+
+                // 2. Violet-white outer glow halo along every branching segment
+                for (seg in strike.segments) {
+                    val p0 = Offset(seg.x0 * w, seg.y0 * h)
+                    val p1 = Offset(seg.x1 * w, seg.y1 * h)
+
+                    drawLine(
+                        color = Color(0xFF8B7BFF).copy(alpha = (intensity * 0.24f * seg.weight).coerceIn(0f, 1f)),
+                        start = p0,
+                        end = p1,
+                        strokeWidth = (outerWidthBase * seg.weight).coerceAtLeast(2.5f),
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Screen,
+                    )
+                    drawLine(
+                        color = Color(0xFFD5DCFF).copy(alpha = (intensity * 0.52f * seg.weight).coerceIn(0f, 1f)),
+                        start = p0,
+                        end = p1,
+                        strokeWidth = (midWidthBase * seg.weight).coerceAtLeast(1.5f),
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Screen,
+                    )
+                }
+
+                // 3. Blazing white-violet core bolt
+                for (seg in strike.segments) {
+                    val p0 = Offset(seg.x0 * w, seg.y0 * h)
+                    val p1 = Offset(seg.x1 * w, seg.y1 * h)
+                    drawLine(
+                        color = Color(0xFFFAF8FF).copy(alpha = (intensity * 0.96f * (0.45f + 0.55f * seg.weight)).coerceIn(0f, 1f)),
+                        start = p0,
+                        end = p1,
+                        strokeWidth = (coreWidthBase * seg.weight).coerceAtLeast(1.0f),
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
         }
 
-        // Minimal edge vignette: leaves 80%+ center completely open & vivid while grounding top bar & bottom dock
+        // Minimal edge vignette keeping 80%+ center vivid while grounding top bar & bottom dock
         EdgeLegibilityVignette()
     }
 }

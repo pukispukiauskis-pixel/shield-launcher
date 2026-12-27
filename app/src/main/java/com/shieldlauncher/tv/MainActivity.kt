@@ -4,12 +4,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
@@ -52,7 +55,12 @@ class MainActivity : ComponentActivity() {
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
 
-    // Interactive Reorder Mode state ("Perkelti")
+    // OLED Auto-Hide / Ambient Mode inactivity tracking
+    private var lastInteractionTick by mutableLongStateOf(0L)
+    private var isAmbientMode by mutableStateOf(false)
+    private var swallowedWakeKeyCode: Int? = null
+
+    // Interactive Reorder Mode state
     private var reorderSession by mutableStateOf<ReorderSession?>(null)
     private var reorderOriginalDock: List<AppInfo>? = null
     private var reorderOriginalDrawer: List<AppInfo>? = null
@@ -113,7 +121,11 @@ class MainActivity : ComponentActivity() {
                     watchHistoryByPackage = watchHistoryByPackage,
                     updateState = updateState,
                     reorderSession = reorderSession,
+                    lastInteractionTick = lastInteractionTick,
+                    isAmbientMode = isAmbientMode,
+                    onAmbientModeChanged = { ambient -> isAmbientMode = ambient },
                     onStartReorder = ::startReorderMode,
+                    onMoveDockAppStep = ::moveDockAppStep,
                     onReorderMove = ::moveReorderingApp,
                     onReorderConfirm = ::confirmReorderMode,
                     onReorderCancel = ::cancelReorderMode,
@@ -147,11 +159,65 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        recordUserActivity()
         updateManager.resumePendingInstallIfPermitted()
         refreshWatchHistory()
         lifecycleScope.launch {
             updateManager.checkForUpdatesIfStale()
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        // Let volume/mute keys pass straight to Android TV without waking/consuming
+        val isVolumeKey = code == KeyEvent.KEYCODE_VOLUME_UP ||
+            code == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            code == KeyEvent.KEYCODE_VOLUME_MUTE
+        if (isVolumeKey) {
+            return super.dispatchKeyEvent(event)
+        }
+
+        // If waking from OLED Ambient Mode, consume the first key press cleanly so OK doesn't blindly launch an app
+        if (swallowedWakeKeyCode == code) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                swallowedWakeKeyCode = null
+            }
+            recordUserActivity()
+            return true
+        }
+
+        if (isAmbientMode && event.action == KeyEvent.ACTION_DOWN) {
+            swallowedWakeKeyCode = code
+            isAmbientMode = false
+            recordUserActivity()
+            return true
+        }
+
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            recordUserActivity()
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        if (ev?.action == MotionEvent.ACTION_DOWN) {
+            if (isAmbientMode) {
+                isAmbientMode = false
+                recordUserActivity()
+                return true
+            }
+            recordUserActivity()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent?): Boolean {
+        recordUserActivity()
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    private fun recordUserActivity() {
+        lastInteractionTick += 1L
     }
 
     private fun refreshApps() {
@@ -206,7 +272,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // --- Interactive Reorder Mode ("Perkelti") ---
+    // --- Dock & Drawer Reordering ---
+
+    private fun moveDockAppStep(app: AppInfo, delta: Int) {
+        val list = dockApps.map { it.packageName }.toMutableList()
+        val index = list.indexOf(app.packageName)
+        if (index == -1) return
+        val target = (index + delta).coerceIn(0, list.lastIndex)
+        if (target == index) return
+        val pkg = list.removeAt(index)
+        list.add(target, pkg)
+        preferences.savePinnedPackages(list)
+        recomputeAppLists()
+    }
 
     private fun startReorderMode(app: AppInfo, isInDock: Boolean) {
         reorderOriginalDock = dockApps

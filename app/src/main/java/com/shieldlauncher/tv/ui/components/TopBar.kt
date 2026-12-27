@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -54,18 +56,17 @@ import java.util.Calendar
 
 /**
  * Minimalist 4K OLED Top Bar:
- * - TOP-LEFT: Clean 3-line stack:
- *     Line 1: Dynamic Lithuanian time-based greeting
- *     Line 2: Large bold crisp white digital clock
- *     Line 3: Lithuanian date + "• Pasvalys +X°C" with small weather icon
- * - TOP-RIGHT: Compact frosted-glass pill buttons for Update, Network, and Settings
- *   with glowing warm orange focus border.
+ * - TOP-LEFT: Clean 3-line stack (greeting, bold clock, date + Pasvalys weather), dimmed smoothly in OLED Ambient Mode.
+ * - TOP-RIGHT: Sleek circular icon-only frosted-glass buttons (Network icon + dot, Settings gear icon)
+ *   plus the "Atnaujinti" pill when an update is available — faded out completely in OLED Ambient Mode.
  */
 @Composable
 fun TopBar(
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     updateState: UpdateUiState,
+    clockAlpha: Float,
+    controlsAlpha: Float,
     settingsFocusRequester: FocusRequester,
     downFocusRequester: FocusRequester?,
     onTopBarFocused: () -> Unit,
@@ -114,9 +115,8 @@ fun TopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top,
     ) {
-        // TOP-LEFT: Clean single-layer 3-line stack
-        Column {
-            // Line 1: Dynamic Lithuanian greeting
+        // TOP-LEFT: Clean single-layer 3-line stack (subtly dimmed in OLED Ambient Mode)
+        Column(modifier = Modifier.alpha(clockAlpha)) {
             Text(
                 text = greeting,
                 style = TextStyle(
@@ -128,7 +128,6 @@ fun TopBar(
                 ),
             )
 
-            // Line 2: Large bold white digital clock
             Text(
                 text = formattedClock,
                 style = TextStyle(
@@ -144,7 +143,6 @@ fun TopBar(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            // Line 3: Date + "• Pasvalys +X°C" + small weather icon
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -189,10 +187,12 @@ fun TopBar(
             }
         }
 
-        // TOP-RIGHT: Compact frosted-glass pill buttons
+        // TOP-RIGHT: Compact frosted-glass icon-only circular buttons (+ subtle Update pill when available)
         Row(
-            modifier = Modifier.padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            modifier = Modifier
+                .padding(top = 4.dp)
+                .alpha(controlsAlpha),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UpdatePill(
@@ -201,13 +201,13 @@ fun TopBar(
                 onFocused = onTopBarFocused,
                 onClick = onUpdateBadgeClick,
             )
-            NetworkStatusPill(
+            NetworkIconButton(
                 status = networkStatus,
                 focusModifier = downModifier,
                 onFocused = onTopBarFocused,
                 onClick = onNetworkClick,
             )
-            SettingsPill(
+            SettingsIconButton(
                 focusModifier = Modifier
                     .focusRequester(settingsFocusRequester)
                     .then(downModifier),
@@ -286,7 +286,7 @@ private fun UpdatePill(
                 },
                 onClick = { onClick(release) },
             )
-            .padding(horizontal = 13.dp, vertical = 8.dp),
+            .padding(horizontal = 13.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -306,56 +306,52 @@ private fun UpdatePill(
 }
 
 @Composable
-private fun NetworkStatusPill(
+private fun NetworkIconButton(
     status: NetworkStatus,
     focusModifier: Modifier,
     onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val label = when (status) {
-        NetworkStatus.ETHERNET -> "Laidinis"
-        NetworkStatus.WIFI -> "Wi-Fi"
-        NetworkStatus.CONNECTED -> "Tinklas"
-        NetworkStatus.OFFLINE -> "Nėra ryšio"
-    }
     val dotColor = if (status == NetworkStatus.OFFLINE) {
         ShieldColors.OfflineRed
     } else {
         ShieldColors.OnlineGreen
     }
 
-    FrostedGlassPill(
+    FrostedCircularIconButton(
         focusModifier = focusModifier,
         onFocused = onFocused,
         onClick = onClick,
     ) { isFocused ->
-        NetworkStatusIcon(
-            status = status,
-            tint = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
-            size = 14.dp,
-        )
-        Text(
-            text = label,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
-        )
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(dotColor.copy(alpha = 0.9f)),
-        )
+        Box(contentAlignment = Alignment.Center) {
+            NetworkStatusIcon(
+                status = status,
+                tint = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
+                size = 18.dp,
+            )
+            // Small connected/offline indicator dot tucked cleanly on bottom-right
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 3.dp, y = 3.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xE60B0D12))
+                    .padding(1.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        }
     }
 }
 
 @Composable
-private fun SettingsPill(
+private fun SettingsIconButton(
     focusModifier: Modifier,
     onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
-    FrostedGlassPill(
+    FrostedCircularIconButton(
         focusModifier = focusModifier,
         onFocused = onFocused,
         onClick = onClick,
@@ -364,19 +360,13 @@ private fun SettingsPill(
             imageVector = Icons.Rounded.Settings,
             contentDescription = "Nustatymai",
             tint = if (isFocused) ShieldColors.FocusOrange else ShieldColors.TextSecondary,
-            modifier = Modifier.size(15.dp),
-        )
-        Text(
-            text = "Nustatymai",
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
+            modifier = Modifier.size(19.dp),
         )
     }
 }
 
 @Composable
-private fun FrostedGlassPill(
+private fun FrostedCircularIconButton(
     focusModifier: Modifier,
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -384,36 +374,35 @@ private fun FrostedGlassPill(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isFocused) 1.07f else 1f,
+        targetValue = if (isFocused) 1.12f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "pillScale",
+        label = "iconBtnScale",
     )
     val bgColor by animateColorAsState(
         targetValue = if (isFocused) ShieldColors.PillGlassFocused else ShieldColors.PillGlass,
-        label = "pillBg",
+        label = "iconBtnBg",
     )
     val borderColor by animateColorAsState(
         targetValue = if (isFocused) ShieldColors.FocusOrange else ShieldColors.GlassBorder,
-        label = "pillBorder",
+        label = "iconBtnBorder",
     )
 
-    val pillShape = RoundedCornerShape(999.dp)
-
-    Row(
+    Box(
         modifier = Modifier
+            .size(40.dp)
             .scale(scale)
             .shadow(
-                elevation = if (isFocused) 14.dp else 2.dp,
-                shape = pillShape,
+                elevation = if (isFocused) 14.dp else 3.dp,
+                shape = CircleShape,
                 ambientColor = if (isFocused) ShieldColors.AmberGlow else Color.Black,
                 spotColor = if (isFocused) ShieldColors.AmberGlow else Color.Black,
             )
-            .clip(pillShape)
+            .clip(CircleShape)
             .background(bgColor)
             .border(
-                width = if (isFocused) 1.8.dp else 1.dp,
+                width = if (isFocused) 2.dp else 1.dp,
                 color = borderColor,
-                shape = pillShape,
+                shape = CircleShape,
             )
             .then(focusModifier)
             .tvFocusableAction(
@@ -422,10 +411,8 @@ private fun FrostedGlassPill(
                     if (focused) onFocused()
                 },
                 onClick = onClick,
-            )
-            .padding(horizontal = 13.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ),
+        contentAlignment = Alignment.Center,
     ) {
         content(isFocused)
     }

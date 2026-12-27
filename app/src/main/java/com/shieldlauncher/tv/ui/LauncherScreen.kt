@@ -1,6 +1,8 @@
 package com.shieldlauncher.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import com.shieldlauncher.tv.config.BackgroundSelection
@@ -36,6 +39,8 @@ import com.shieldlauncher.tv.update.UpdateUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private const val OLED_AMBIENT_TIMEOUT_MS = 12_000L
+
 data class ReorderSession(
     val packageName: String,
     val label: String,
@@ -53,7 +58,11 @@ fun LauncherScreen(
     watchHistoryByPackage: Map<String, List<WatchHistoryItem>>,
     updateState: UpdateUiState,
     reorderSession: ReorderSession?,
+    lastInteractionTick: Long,
+    isAmbientMode: Boolean,
+    onAmbientModeChanged: (Boolean) -> Unit,
     onStartReorder: (app: AppInfo, isInDock: Boolean) -> Unit,
+    onMoveDockAppStep: (app: AppInfo, delta: Int) -> Unit,
     onReorderMove: (delta: Int) -> Unit,
     onReorderConfirm: () -> Unit,
     onReorderCancel: () -> Unit,
@@ -99,15 +108,45 @@ fun LauncherScreen(
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
 
+    // OLED Auto-Hide / Ambient Mode: trigger after 12s of remote inactivity on main screen
+    val canEnterAmbientMode = !showAllAppsDrawer &&
+        reorderSession == null &&
+        selectedAppForOptions == null &&
+        !showSettingsDialog &&
+        !showBackgroundDialog &&
+        !showHiddenAppsDialog
+
+    LaunchedEffect(lastInteractionTick, canEnterAmbientMode) {
+        if (!canEnterAmbientMode) {
+            if (isAmbientMode) onAmbientModeChanged(false)
+            return@LaunchedEffect
+        }
+        if (isAmbientMode) onAmbientModeChanged(false)
+        delay(OLED_AMBIENT_TIMEOUT_MS)
+        onAmbientModeChanged(true)
+    }
+
+    // Smooth OLED fade animations: gentle 900ms fade into Ambient Mode, snappy 220ms restore on any remote press
+    val chromeAlpha by animateFloatAsState(
+        targetValue = if (isAmbientMode) 0f else 1f,
+        animationSpec = tween(durationMillis = if (isAmbientMode) 900 else 220),
+        label = "oledChromeAlpha",
+    )
+    val clockAlpha by animateFloatAsState(
+        targetValue = if (isAmbientMode) 0.34f else 1f,
+        animationSpec = tween(durationMillis = if (isAmbientMode) 900 else 220),
+        label = "oledClockAlpha",
+    )
+
     val activeDockTarget: AppInfo? = focusedDockApp ?: activeHistoryApp ?: dockApps.firstOrNull()
     val activeDockFocusRequester: FocusRequester? = activeDockTarget?.let { dockRequesterFor(it.packageName) }
 
-    // Contextual watch history for the currently selected dock app (completely hidden if empty or drawer open)
     val contextualHistoryItems: List<WatchHistoryItem> = remember(activeHistoryApp?.packageName, watchHistoryByPackage) {
         val pkg = activeHistoryApp?.packageName ?: return@remember emptyList()
         watchHistoryByPackage[pkg].orEmpty()
     }
     val showHistoryStrip = !showAllAppsDrawer &&
+        !isAmbientMode &&
         reorderSession == null &&
         contextualHistoryItems.isNotEmpty()
 
@@ -125,7 +164,7 @@ fun LauncherScreen(
         }
     }
 
-    // Focus first dock tile automatically on launch (fallback to Settings pill if dock is empty)
+    // Focus first dock tile automatically on launch
     LaunchedEffect(dockApps.firstOrNull()?.packageName) {
         if (!hasRequestedInitialFocus) {
             val firstDock = dockApps.firstOrNull()
@@ -150,6 +189,7 @@ fun LauncherScreen(
     // Back button behavior across overlays, drawer, history strip, and dock
     BackHandler(enabled = true) {
         when {
+            isAmbientMode -> onAmbientModeChanged(false)
             reorderSession != null -> onReorderCancel()
             selectedAppForOptions != null -> selectedAppForOptions = null
             showBackgroundDialog -> showBackgroundDialog = false
@@ -172,14 +212,16 @@ fun LauncherScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 0: 4K OLED storm background with 60 FPS subtle Ken Burns & lightning flash glow
+        // Layer 0: 4K OLED storm background with 60 FPS subtle Ken Burns & procedural branching lightning
         WallpaperBackground(selection = backgroundSelection)
 
-        // Layer 1: Minimalist Top Bar (Top-Left 3-line stack, Top-Right frosted pills)
+        // Layer 1: Minimalist Top Bar (dimmed clock + hidden icon buttons in OLED Ambient Mode)
         TopBar(
             weather = weather,
             networkStatus = networkStatus,
             updateState = updateState,
+            clockAlpha = clockAlpha,
+            controlsAlpha = chromeAlpha,
             settingsFocusRequester = settingsFocusRequester,
             downFocusRequester = if (showHistoryStrip) {
                 historyFirstFocusRequester
@@ -199,13 +241,14 @@ fun LauncherScreen(
                 .padding(horizontal = 44.dp, vertical = 22.dp),
         )
 
-        // Center (80%+ of screen) stays completely open & unobstructed for the lightning strike & storm sky!
+        // Center (80%+ of screen) stays completely open & unobstructed for the storm sky & lightning!
 
         // Layer 2: Bottom Anchor — Contextual Watch History Strip + Compact 6-Slot Dock + All Apps Hint
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .alpha(chromeAlpha)
                 .padding(start = 44.dp, end = 44.dp, bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -275,18 +318,27 @@ fun LauncherScreen(
         )
     }
 
-    // Long-press OK glass context menu
+    // Long-press OK glass context menu (both Bottom Dock & All Apps Drawer)
     val optionsPair = selectedAppForOptions
     if (optionsPair != null) {
         val (targetApp, isPinnedInDock) = optionsPair
-        val moveInDock = !showAllAppsDrawer && isPinnedInDock
-        val canMove = if (moveInDock) dockApps.size > 1 else drawerApps.size > 1
+        val dockIndex = dockApps.indexOfFirst { it.packageName == targetApp.packageName }
         AppOptionsDialog(
             app = targetApp,
             isPinnedInDock = isPinnedInDock,
-            canMove = canMove,
-            onStartMove = { onStartReorder(targetApp, moveInDock) },
+            canMoveLeftInDock = dockIndex > 0,
+            canMoveRightInDock = dockIndex in 0 until dockApps.lastIndex,
+            canFreeReorder = drawerApps.size > 1,
             onTogglePin = { onTogglePin(targetApp) },
+            onMoveLeftInDock = {
+                onMoveDockAppStep(targetApp, -1)
+                if (!showAllAppsDrawer) focusDockTile(targetApp)
+            },
+            onMoveRightInDock = {
+                onMoveDockAppStep(targetApp, 1)
+                if (!showAllAppsDrawer) focusDockTile(targetApp)
+            },
+            onStartFreeReorder = { onStartReorder(targetApp, false) },
             onHideApp = { onHideApp(targetApp) },
             onUninstallApp = { onUninstallApp(targetApp) },
             onOpenAppInfo = { onOpenAppInfo(targetApp) },
@@ -313,7 +365,7 @@ fun LauncherScreen(
     if (showBackgroundDialog) {
         BackgroundPickerDialog(
             currentSelection = backgroundSelection,
-            onSelectDefaultGif = onSelectDefaultStorm,
+            onSelectDefaultStorm = onSelectDefaultStorm,
             onSelectPureBlack = onSelectPureBlack,
             onPickFromStorage = onPickBackgroundFromStorage,
             onDismiss = { showBackgroundDialog = false },
