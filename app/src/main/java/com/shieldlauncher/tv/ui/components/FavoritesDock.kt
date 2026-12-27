@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +27,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,13 +36,11 @@ import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 
 /**
- * Compact frosted-glass horizontal bottom dock holding 6 favorite apps,
- * plus a subtle "↓ Visos programėlės (N)" hint underneath.
+ * Compact frosted-glass horizontal bottom dock holding 6 favorite apps.
  */
 @Composable
 fun FavoritesDock(
     dockApps: List<AppInfo>,
-    totalVisibleAppsCount: Int,
     focusedDockApp: AppInfo?,
     monochromeDockEnabled: Boolean,
     isHistoryStripVisible: Boolean,
@@ -69,7 +65,7 @@ fun FavoritesDock(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Reorder mode hint OR subtle focused app label (hidden when WatchHistoryStrip already displays it)
+        // Reorder mode hint OR subtle focused app label
         if (reorderingPackage != null && reorderingLabel != null) {
             Row(
                 modifier = Modifier
@@ -90,7 +86,7 @@ fun FavoritesDock(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        } else if (!isHistoryStripVisible) {
+        } else {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -117,8 +113,6 @@ fun FavoritesDock(
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
-        } else {
-            Spacer(modifier = Modifier.height(8.dp))
         }
 
         // Compact frosted dark-glass dock tray
@@ -174,8 +168,12 @@ fun FavoritesDock(
                                     }
                                 },
                                 onDpadDown = {
-                                    onOpenAllAppsDrawer()
-                                    true
+                                    if (isHistoryStripVisible && appHasHistory) {
+                                        false
+                                    } else {
+                                        onOpenAllAppsDrawer()
+                                        true
+                                    }
                                 },
                                 onReorderMove = { delta ->
                                     if (delta == -1 || delta == 1) onReorderMove(delta)
@@ -186,10 +184,9 @@ fun FavoritesDock(
                                 focusModifier = Modifier
                                     .focusRequester(focusRequesterFor(app.packageName))
                                     .focusProperties {
-                                        up = if (isHistoryStripVisible && appHasHistory) {
-                                            historyFirstFocusRequester
-                                        } else {
-                                            topBarFocusRequester
+                                        up = topBarFocusRequester
+                                        if (isHistoryStripVisible && appHasHistory) {
+                                            down = historyFirstFocusRequester
                                         }
                                     },
                             )
@@ -200,22 +197,6 @@ fun FavoritesDock(
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(7.dp))
-
-        // Subtle "↓ Visos programėlės (N)" hint below the dock
-        Text(
-            text = "↓  Visos programėlės ($totalVisibleAppsCount)",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.3.sp,
-            color = ShieldColors.TextMuted.copy(alpha = 0.85f),
-            modifier = Modifier
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { onOpenAllAppsDrawer() })
-                }
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-        )
     }
 }
 

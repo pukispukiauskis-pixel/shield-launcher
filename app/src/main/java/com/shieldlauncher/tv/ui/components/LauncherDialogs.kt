@@ -195,6 +195,7 @@ fun LauncherSettingsDialog(
     onOpenHiddenApps: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onShowNotificationAccessHelp: () -> Unit,
+    onClearMediaHistory: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: (ReleaseInfo) -> Unit,
     onOpenSystemSettings: () -> Unit,
@@ -273,6 +274,17 @@ fun LauncherSettingsDialog(
                     onDismiss()
                     onShowNotificationAccessHelp()
                 },
+            )
+
+            ModalActionRow(
+                label = "Išvalyti žiūrėjimo istoriją",
+                detail = if (mediaHistoryStatus.totalItems == 0) {
+                    "Istorija tuščia (0 įrašų)"
+                } else {
+                    "Ištrinti visus išsaugotus įrašus (${mediaHistoryStatus.totalItems}) ir miniatiūras"
+                },
+                destructive = mediaHistoryStatus.totalItems > 0,
+                onClick = onClearMediaHistory,
             )
 
             when (updateState) {

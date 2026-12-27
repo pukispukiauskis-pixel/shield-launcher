@@ -82,5 +82,8 @@ class MediaHistoryStoreTest {
 
         val granted = MediaHistoryStatus(hasNotificationAccess = true, totalItems = 7, appsWithHistory = 3)
         assertEquals("Aktyvuota · 7 įrašų (3 prog.)", granted.formatStatusLine())
+
+        val cleared = MediaHistoryStatus(hasNotificationAccess = true, totalItems = 0, appsWithHistory = 0)
+        assertEquals("Aktyvuota · 0 įrašų (0 prog.)", cleared.formatStatusLine())
     }
 }

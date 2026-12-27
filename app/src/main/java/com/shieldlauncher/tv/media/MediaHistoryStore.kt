@@ -206,6 +206,19 @@ class MediaHistoryStore(context: Context) {
     }
 
     @Synchronized
+    fun clearAllHistory() {
+        prefs.edit().remove(KEY_HISTORY_JSON).apply()
+        runCatching {
+            thumbsDir.listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+        MediaHistoryBus.notifyChanged()
+    }
+
+    @Synchronized
     fun loadAllByPackage(): Map<String, List<MediaHistoryItem>> {
         val raw = prefs.getString(KEY_HISTORY_JSON, null)
         return MediaHistoryLogic.deserialize(raw)

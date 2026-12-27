@@ -1,13 +1,18 @@
 package com.shieldlauncher.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,7 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.shieldlauncher.tv.ui.theme.ShieldColors
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothStatus
@@ -104,6 +113,7 @@ fun LauncherScreen(
     onShowNotificationAccessGuide: () -> Unit,
     onDismissNotificationAccessGuide: () -> Unit,
     onRecheckMediaHistory: () -> Unit,
+    onClearMediaHistory: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: (ReleaseInfo) -> Unit,
 ) {
@@ -259,11 +269,7 @@ fun LauncherScreen(
             clockAlpha = clockAlpha,
             controlsAlpha = chromeAlpha,
             settingsFocusRequester = settingsFocusRequester,
-            downFocusRequester = if (showHistoryStrip) {
-                historyFirstFocusRequester
-            } else {
-                activeDockFocusRequester
-            },
+            downFocusRequester = activeDockFocusRequester,
             onTopBarFocused = {
                 focusedDockApp = null
                 activeHistoryApp = null
@@ -279,31 +285,18 @@ fun LauncherScreen(
                 .padding(horizontal = 44.dp, vertical = 22.dp),
         )
 
-        // Layer 2: Bottom Anchor — Watch History Strip + Monochrome Glass 6-Slot Dock + All Apps Hint
+        // Layer 2: Bottom Anchor — Monochrome Glass 6-Slot Dock + Contextual Watch History Strip BELOW + All Apps Hint
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .alpha(chromeAlpha)
+                .animateContentSize(animationSpec = tween(durationMillis = 240))
                 .padding(start = 44.dp, end = 44.dp, bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            WatchHistoryStrip(
-                visible = showHistoryStrip,
-                appLabel = activeHistoryApp?.label.orEmpty(),
-                items = contextualHistoryItems,
-                firstItemFocusRequester = historyFirstFocusRequester,
-                topBarFocusRequester = settingsFocusRequester,
-                returnToDockFocusRequester = activeDockFocusRequester,
-                onHistoryFocusedChanged = { focused ->
-                    isHistoryStripFocused = focused
-                },
-                onItemClick = onLaunchMediaHistoryItem,
-            )
-
             FavoritesDock(
                 dockApps = dockApps,
-                totalVisibleAppsCount = drawerApps.size,
                 focusedDockApp = focusedDockApp,
                 monochromeDockEnabled = monochromeDockEnabled,
                 isHistoryStripVisible = showHistoryStrip,
@@ -331,6 +324,37 @@ fun LauncherScreen(
                 onReorderMove = onReorderMove,
                 onReorderConfirm = onReorderConfirm,
                 onReorderCancel = onReorderCancel,
+            )
+
+            WatchHistoryStrip(
+                visible = showHistoryStrip,
+                appLabel = activeHistoryApp?.label.orEmpty(),
+                items = contextualHistoryItems,
+                firstItemFocusRequester = historyFirstFocusRequester,
+                returnToDockFocusRequester = activeDockFocusRequester,
+                onHistoryFocusedChanged = { focused ->
+                    isHistoryStripFocused = focused
+                },
+                onOpenAllAppsDrawer = {
+                    showAllAppsDrawer = true
+                },
+                onItemClick = onLaunchMediaHistoryItem,
+            )
+
+            Spacer(modifier = Modifier.height(7.dp))
+
+            // Subtle "↓ Visos programėlės (N)" hint at the very bottom edge
+            Text(
+                text = "↓  Visos programėlės (${drawerApps.size})",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.3.sp,
+                color = ShieldColors.TextMuted.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .pointerInput(Unit) {
+                        detectTapGestures(onTap = { showAllAppsDrawer = true })
+                    }
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
             )
         }
 
@@ -399,6 +423,7 @@ fun LauncherScreen(
             onOpenHiddenApps = { showHiddenAppsDialog = true },
             onOpenNotificationAccess = onOpenNotificationAccess,
             onShowNotificationAccessHelp = onShowNotificationAccessGuide,
+            onClearMediaHistory = onClearMediaHistory,
             onCheckUpdates = onCheckUpdates,
             onInstallUpdate = onInstallUpdate,
             onOpenSystemSettings = onOpenSystemSettings,

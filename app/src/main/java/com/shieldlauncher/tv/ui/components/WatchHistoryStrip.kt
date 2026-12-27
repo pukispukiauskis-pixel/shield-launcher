@@ -7,10 +7,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -59,7 +59,7 @@ import com.shieldlauncher.tv.ui.theme.ShieldColors
 import java.io.File
 
 /**
- * Compact translucent "Tęsti žiūrėjimą" strip shown contextually just above the bottom dock
+ * Compact translucent "Tęsti žiūrėjimą" strip shown contextually below the bottom dock
  * ONLY when the currently focused dock app has recorded MediaSession playback history.
  * Clicking an item launches that app cleanly.
  */
@@ -69,16 +69,22 @@ fun WatchHistoryStrip(
     appLabel: String,
     items: List<MediaHistoryItem>,
     firstItemFocusRequester: FocusRequester,
-    topBarFocusRequester: FocusRequester,
     returnToDockFocusRequester: FocusRequester?,
     onHistoryFocusedChanged: (Boolean) -> Unit,
+    onOpenAllAppsDrawer: () -> Unit,
     onItemClick: (MediaHistoryItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
         visible = visible && items.isNotEmpty(),
-        enter = fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 3 },
-        exit = fadeOut(tween(150)) + slideOutVertically(tween(170)) { it / 3 },
+        enter = expandVertically(
+            animationSpec = tween(240),
+            expandFrom = Alignment.Top,
+        ) + fadeIn(tween(200)),
+        exit = shrinkVertically(
+            animationSpec = tween(180),
+            shrinkTowards = Alignment.Top,
+        ) + fadeOut(tween(150)),
         modifier = modifier.fillMaxWidth(),
     ) {
         val stripShape = RoundedCornerShape(18.dp)
@@ -86,6 +92,7 @@ fun WatchHistoryStrip(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(top = 10.dp)
                 .clip(stripShape)
                 .background(
                     Brush.verticalGradient(
@@ -142,9 +149,8 @@ fun WatchHistoryStrip(
                             },
                         )
                         .focusProperties {
-                            up = topBarFocusRequester
                             if (returnToDockFocusRequester != null) {
-                                down = returnToDockFocusRequester
+                                up = returnToDockFocusRequester
                             }
                         }
 
@@ -152,6 +158,10 @@ fun WatchHistoryStrip(
                         item = item,
                         focusModifier = navModifier,
                         onFocusChanged = onHistoryFocusedChanged,
+                        onDpadDown = {
+                            onOpenAllAppsDrawer()
+                            true
+                        },
                         onClick = { onItemClick(item) },
                     )
                 }
@@ -165,6 +175,7 @@ private fun WatchHistoryPosterCard(
     item: MediaHistoryItem,
     focusModifier: Modifier,
     onFocusChanged: (Boolean) -> Unit,
+    onDpadDown: () -> Boolean,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -220,6 +231,7 @@ private fun WatchHistoryPosterCard(
                     onFocusChanged(focused)
                 },
                 onClick = onClick,
+                onDpadDown = onDpadDown,
             ),
     ) {
         if (imageModel != null) {

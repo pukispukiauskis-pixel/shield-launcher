@@ -223,6 +223,7 @@ class MainActivity : ComponentActivity() {
                     onShowNotificationAccessGuide = { showNotificationAccessGuide = true },
                     onDismissNotificationAccessGuide = { showNotificationAccessGuide = false },
                     onRecheckMediaHistory = ::refreshMediaHistory,
+                    onClearMediaHistory = ::clearMediaHistory,
                     onCheckUpdates = {
                         lifecycleScope.launch {
                             updateManager.checkForUpdates(silentOnFailure = false)
@@ -322,6 +323,18 @@ class MainActivity : ComponentActivity() {
             }
             mediaHistoryByPackage = items
             mediaHistoryStatus = status
+        }
+    }
+
+    private fun clearMediaHistory() {
+        lifecycleScope.launch {
+            val status = withContext(Dispatchers.IO) {
+                mediaHistoryStore.clearAllHistory()
+                mediaHistoryStore.buildStatus()
+            }
+            mediaHistoryByPackage = emptyMap()
+            mediaHistoryStatus = status
+            Toast.makeText(this@MainActivity, "Žiūrėjimo istorija išvalyta", Toast.LENGTH_SHORT).show()
         }
     }
 
