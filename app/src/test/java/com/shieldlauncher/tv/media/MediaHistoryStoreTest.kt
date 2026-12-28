@@ -1,6 +1,7 @@
 package com.shieldlauncher.tv.media
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +61,8 @@ class MediaHistoryStoreTest {
                     thumbPath = "/files/history_thumbs/kodi_1.jpg",
                     artUri = "https://example.com/poster.jpg",
                     timestampMs = 1700000000000L,
+                    mediaId = "dQw4w9WgXcQ",
+                    mediaUri = "https://example.com/watch/interstellar",
                 ),
             ),
         )
@@ -73,6 +76,61 @@ class MediaHistoryStoreTest {
         assertEquals("2014", kodi[0].subtitle)
         assertEquals("/files/history_thumbs/kodi_1.jpg", kodi[0].thumbPath)
         assertEquals("https://example.com/poster.jpg", kodi[0].artUri)
+        assertEquals("dQw4w9WgXcQ", kodi[0].mediaId)
+        assertEquals("https://example.com/watch/interstellar", kodi[0].mediaUri)
+    }
+
+    @Test
+    fun resolveDeepLinkUri_handlesExplicitUriYouTubeIdAndFallback() {
+        val withExplicitUri = MediaHistoryItem(
+            id = "1",
+            packageName = "org.xbmc.kodi",
+            title = "Movie",
+            subtitle = null,
+            thumbPath = null,
+            artUri = null,
+            timestampMs = 100L,
+            mediaId = "ignored",
+            mediaUri = "kodi://play/123",
+        )
+        assertEquals("kodi://play/123", MediaHistoryLogic.resolveDeepLinkUri(withExplicitUri))
+
+        val smartTubeItem = MediaHistoryItem(
+            id = "2",
+            packageName = "com.teamsmart.videomanager.tv",
+            title = "4K HDR Demo",
+            subtitle = null,
+            thumbPath = null,
+            artUri = null,
+            timestampMs = 200L,
+            mediaId = "dQw4w9WgXcQ",
+            mediaUri = null,
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            MediaHistoryLogic.resolveDeepLinkUri(smartTubeItem),
+        )
+
+        val nonYouTubeItem = smartTubeItem.copy(packageName = "com.stremio.one")
+        assertNull(MediaHistoryLogic.resolveDeepLinkUri(nonYouTubeItem))
+
+        val invalidLengthId = smartTubeItem.copy(mediaId = "short")
+        assertNull(MediaHistoryLogic.resolveDeepLinkUri(invalidLengthId))
+    }
+
+    @Test
+    fun buildUnifiedRecentList_mergesAndSortsDescendingAcrossApps() {
+        val map = mapOf(
+            "com.google.android.youtube.tv" to listOf(
+                MediaHistoryItem("a", "com.google.android.youtube.tv", "Older YT", null, null, null, 1000L),
+                MediaHistoryItem("b", "com.google.android.youtube.tv", "Newest YT", null, null, null, 5000L),
+            ),
+            "org.xbmc.kodi" to listOf(
+                MediaHistoryItem("c", "org.xbmc.kodi", "Mid Kodi", null, null, null, 3000L),
+            ),
+        )
+        val unified = MediaHistoryLogic.buildUnifiedRecentList(map)
+        assertEquals(listOf("Newest YT", "Mid Kodi", "Older YT"), unified.map { it.title })
     }
 
     @Test

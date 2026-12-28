@@ -7,10 +7,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -56,83 +56,95 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.shieldlauncher.tv.media.MediaHistoryItem
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import kotlinx.coroutines.delay
 import java.io.File
 
 /**
- * Compact translucent "Tęsti žiūrėjimą" strip shown contextually below the bottom dock
- * ONLY when the currently focused dock app has recorded MediaSession playback history.
- * Clicking an item launches that app cleanly.
+ * On-demand unified "Tęsti žiūrėjimą" overlay showing the most recent recorded items across
+ * ALL apps (sorted by most recent, with an app badge on each card).
+ * Revealed ONLY when the user explicitly presses DOWN from the stationary bottom dock,
+ * and hidden immediately on UP or Back.
  */
 @Composable
 fun WatchHistoryStrip(
     visible: Boolean,
-    appLabel: String,
     items: List<MediaHistoryItem>,
+    appLabelForPackage: (String) -> String,
     firstItemFocusRequester: FocusRequester,
-    returnToDockFocusRequester: FocusRequester?,
-    onHistoryFocusedChanged: (Boolean) -> Unit,
-    onOpenAllAppsDrawer: () -> Unit,
+    onDismiss: () -> Unit,
     onItemClick: (MediaHistoryItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    LaunchedEffect(visible, items.firstOrNull()?.id) {
+        if (visible && items.isNotEmpty()) {
+            delay(32L)
+            runCatching { firstItemFocusRequester.requestFocus() }
+        }
+    }
+
     AnimatedVisibility(
         visible = visible && items.isNotEmpty(),
-        enter = expandVertically(
-            animationSpec = tween(240),
-            expandFrom = Alignment.Top,
-        ) + fadeIn(tween(200)),
-        exit = shrinkVertically(
-            animationSpec = tween(180),
-            shrinkTowards = Alignment.Top,
-        ) + fadeOut(tween(150)),
+        enter = fadeIn(tween(190)) + slideInVertically(tween(220)) { it / 3 },
+        exit = fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 3 },
         modifier = modifier.fillMaxWidth(),
     ) {
-        val stripShape = RoundedCornerShape(18.dp)
+        val stripShape = RoundedCornerShape(22.dp)
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp)
                 .clip(stripShape)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            ShieldColors.StripGlass,
-                            Color(0x990A0B10),
+                            Color(0xEB101219),
+                            Color(0xF5090A0F),
                         ),
                     ),
                 )
                 .border(1.dp, ShieldColors.GlassBorder, stripShape)
-                .padding(top = 8.dp, bottom = 10.dp),
+                .padding(top = 12.dp, bottom = 14.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(ShieldColors.FocusOrange),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(ShieldColors.FocusOrange),
+                    )
+                    Text(
+                        text = "Tęsti žiūrėjimą",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.2.sp,
+                        color = ShieldColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
                 Text(
-                    text = "Tęsti žiūrėjimą · $appLabel",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.2.sp,
-                    color = ShieldColors.TextSecondary,
+                    text = "▲ arba Atgal – grįžti",
+                    fontSize = 11.sp,
+                    color = ShieldColors.TextMuted,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            Spacer(modifier = Modifier.height(7.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -140,26 +152,18 @@ fun WatchHistoryStrip(
                     items = items,
                     key = { _, item -> item.id },
                 ) { index, item ->
-                    val navModifier = Modifier
-                        .then(
-                            if (index == 0) {
-                                Modifier.focusRequester(firstItemFocusRequester)
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .focusProperties {
-                            if (returnToDockFocusRequester != null) {
-                                up = returnToDockFocusRequester
-                            }
-                        }
+                    val focusMod = if (index == 0) {
+                        Modifier.focusRequester(firstItemFocusRequester)
+                    } else {
+                        Modifier
+                    }
 
                     WatchHistoryPosterCard(
                         item = item,
-                        focusModifier = navModifier,
-                        onFocusChanged = onHistoryFocusedChanged,
-                        onDpadDown = {
-                            onOpenAllAppsDrawer()
+                        appName = appLabelForPackage(item.packageName),
+                        focusModifier = focusMod,
+                        onDpadUp = {
+                            onDismiss()
                             true
                         },
                         onClick = { onItemClick(item) },
@@ -173,9 +177,9 @@ fun WatchHistoryStrip(
 @Composable
 private fun WatchHistoryPosterCard(
     item: MediaHistoryItem,
+    appName: String,
     focusModifier: Modifier,
-    onFocusChanged: (Boolean) -> Unit,
-    onDpadDown: () -> Boolean,
+    onDpadUp: () -> Boolean,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -190,7 +194,7 @@ private fun WatchHistoryPosterCard(
         label = "historyCardScale",
     )
     val elevation by animateDpAsState(
-        targetValue = if (isFocused) 14.dp else 2.dp,
+        targetValue = if (isFocused) 16.dp else 3.dp,
         label = "historyCardElevation",
     )
     val borderColor by animateColorAsState(
@@ -203,13 +207,13 @@ private fun WatchHistoryPosterCard(
         localThumb ?: item.artUri?.takeIf { it.isNotBlank() }
     }
 
-    val cardShape = RoundedCornerShape(11.dp)
+    val cardShape = RoundedCornerShape(12.dp)
 
     Box(
         modifier = Modifier
             .zIndex(if (isFocused) 2f else 0f)
-            .width(146.dp)
-            .height(82.dp)
+            .width(164.dp)
+            .height(94.dp)
             .scale(scale)
             .shadow(
                 elevation = elevation,
@@ -226,12 +230,9 @@ private fun WatchHistoryPosterCard(
             )
             .then(focusModifier)
             .tvFocusableAction(
-                onFocusChange = { focused ->
-                    isFocused = focused
-                    onFocusChanged(focused)
-                },
+                onFocusChange = { focused -> isFocused = focused },
                 onClick = onClick,
-                onDpadDown = onDpadDown,
+                onDpadUp = onDpadUp,
             ),
     ) {
         if (imageModel != null) {
@@ -256,21 +257,45 @@ private fun WatchHistoryPosterCard(
             )
         }
 
-        // Bottom title scrim
+        // Top & bottom contrast scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.46f to Color(0x28000000),
-                            1.0f to Color(0xDC050609),
+                            0.0f to Color(0x66050609),
+                            0.35f to Color.Transparent,
+                            0.55f to Color(0x30000000),
+                            1.0f to Color(0xE0050609),
                         ),
                     ),
                 ),
         )
 
+        // Small app badge pill in top-left corner
+        if (appName.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 7.dp, top = 6.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xB80A0C12))
+                    .border(0.75.dp, Color(0x38FFFFFF), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = appName,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ShieldColors.AmberBright,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Bottom title + optional subtitle
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -279,7 +304,7 @@ private fun WatchHistoryPosterCard(
         ) {
             Text(
                 text = item.title,
-                fontSize = 11.sp,
+                fontSize = 11.5.sp,
                 fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Medium,
                 color = ShieldColors.TextPrimary,
                 maxLines = 1,

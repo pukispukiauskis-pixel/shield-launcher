@@ -21,14 +21,6 @@ class LauncherPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_MONOCHROME_DOCK, enabled).apply()
     }
 
-    fun isAmbientAudioEnabled(): Boolean {
-        return prefs.getBoolean(KEY_AMBIENT_AUDIO, LauncherDefaults.DEFAULT_AMBIENT_AUDIO_ENABLED)
-    }
-
-    fun setAmbientAudioEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AMBIENT_AUDIO, enabled).apply()
-    }
-
     fun getBackgroundSelection(): BackgroundSelection {
         val rawMode = prefs.getString(KEY_BACKGROUND_MODE, BackgroundMode.DEFAULT_VIDEO.name)
         val mode = when (rawMode) {
@@ -191,7 +183,6 @@ class LauncherPreferences(context: Context) {
         private const val KEY_WALLPAPER_UPLOADED = "wallpaper_uploaded_file"
         private const val KEY_WALLPAPER_URI = "wallpaper_uri"
         private const val KEY_MONOCHROME_DOCK = "monochrome_dock"
-        private const val KEY_AMBIENT_AUDIO = "ambient_audio_enabled"
         private const val SEPARATOR = "|"
     }
 }

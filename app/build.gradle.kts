@@ -11,7 +11,7 @@ val resolvedVersionName: String = (project.findProperty("versionName") as String
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.0.10"
+    ?: "1.0.11"
 
 fun computeVersionCode(versionName: String): Int {
     val parts = versionName.substringBefore("-").split(".")

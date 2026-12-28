@@ -9,8 +9,6 @@ import android.net.Uri
 import android.view.LayoutInflater
 import android.widget.ImageView
 import androidx.annotation.OptIn
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -51,8 +49,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private const val AMBIENT_AUDIO_TARGET_VOLUME = 0.6f
-
 /**
  * 4K OLED full-screen background renderer supporting:
  * - [BackgroundMode.DEFAULT_VIDEO]: Bundled `asset:///wallpapers/<file>` MP4 via Media3 ExoPlayer.
@@ -62,15 +58,13 @@ private const val AMBIENT_AUDIO_TARGET_VOLUME = 0.6f
  * - [BackgroundMode.CUSTOM_URI]: Shield storage document picker image/GIF via native ImageDecoder.
  *
  * Audio policy:
- * - Always `handleAudioFocus = false` so audio from Kodi, Stremio, YouTube, or Tidal is never stolen.
- * - Default muted (`volume = 0f` + audio track disabled). When unmuted while active in foreground,
- *   smoothly raises ExoPlayer volume to 0.6f; immediately mutes & pauses on ON_PAUSE/ON_STOP or app launch.
+ * - Permanently muted (`volume = 0f`, audio track disabled, `handleAudioFocus = false`)
+ *   so audio from Kodi, Stremio, YouTube, or Tidal is never interrupted.
  */
 @Composable
 fun WallpaperBackground(
     selection: BackgroundSelection,
-    ambientAudioEnabled: Boolean,
-    forceSilenceAndPause: Boolean,
+    forcePauseVideo: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -92,7 +86,7 @@ fun WallpaperBackground(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val isPlaybackAllowed = isResumed && !forceSilenceAndPause
+    val isPlaybackAllowed = isResumed && !forcePauseVideo
 
     Box(
         modifier = modifier
@@ -116,7 +110,6 @@ fun WallpaperBackground(
                     context = context,
                     videoUri = uri,
                     isPlaybackAllowed = isPlaybackAllowed,
-                    ambientAudioEnabled = ambientAudioEnabled,
                 )
             }
 
@@ -132,7 +125,6 @@ fun WallpaperBackground(
                             context = context,
                             videoUri = WallpaperCatalog.buildAssetUri(selection.assetFileName),
                             isPlaybackAllowed = isPlaybackAllowed,
-                            ambientAudioEnabled = ambientAudioEnabled,
                         )
                     }
 
@@ -141,7 +133,6 @@ fun WallpaperBackground(
                             context = context,
                             videoUri = Uri.fromFile(uploadedFile),
                             isPlaybackAllowed = isPlaybackAllowed,
-                            ambientAudioEnabled = ambientAudioEnabled,
                         )
                     }
 
@@ -157,7 +148,6 @@ fun WallpaperBackground(
                     uriString = selection.customUri,
                     fallbackAssetFileName = selection.assetFileName,
                     isPlaybackAllowed = isPlaybackAllowed,
-                    ambientAudioEnabled = ambientAudioEnabled,
                 )
             }
         }
@@ -170,7 +160,6 @@ private fun ExoVideoBackground(
     context: Context,
     videoUri: Uri,
     isPlaybackAllowed: Boolean,
-    ambientAudioEnabled: Boolean,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -188,28 +177,6 @@ private fun ExoVideoBackground(
             }
     }
 
-    // Smoothly raise/lower volume only while unmuted AND active in foreground
-    val smoothVolume by animateFloatAsState(
-        targetValue = if (ambientAudioEnabled && isPlaybackAllowed) AMBIENT_AUDIO_TARGET_VOLUME else 0f,
-        animationSpec = tween(durationMillis = if (ambientAudioEnabled && isPlaybackAllowed) 450 else 120),
-        label = "ambientVideoVolume",
-    )
-
-    // Enable audio track only when user explicitly unmutes (zero AudioTrack overhead when muted)
-    LaunchedEffect(exoPlayer, ambientAudioEnabled, isPlaybackAllowed) {
-        val enableAudioTrack = ambientAudioEnabled && isPlaybackAllowed
-        exoPlayer.trackSelectionParameters = TrackSelectionParameters.Builder(context)
-            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !enableAudioTrack)
-            .build()
-        if (!enableAudioTrack) {
-            exoPlayer.volume = 0f
-        }
-    }
-
-    LaunchedEffect(exoPlayer, smoothVolume, isPlaybackAllowed) {
-        exoPlayer.volume = if (isPlaybackAllowed) smoothVolume else 0f
-    }
-
     // Load or switch active video URI on the same ExoPlayer instance
     LaunchedEffect(exoPlayer, videoUri) {
         exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
@@ -220,7 +187,7 @@ private fun ExoVideoBackground(
         if (shouldPlay) exoPlayer.play()
     }
 
-    // Strictly mute & pause on ON_PAUSE/ON_STOP or app launch, resume on ON_RESUME, release on destroy
+    // Strictly pause on ON_PAUSE/ON_STOP or app launch, resume on ON_RESUME, release on destroy
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -232,7 +199,6 @@ private fun ExoVideoBackground(
                 }
 
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    exoPlayer.volume = 0f
                     exoPlayer.playWhenReady = false
                     exoPlayer.pause()
                 }
@@ -247,10 +213,7 @@ private fun ExoVideoBackground(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            runCatching {
-                exoPlayer.volume = 0f
-                exoPlayer.release()
-            }
+            runCatching { exoPlayer.release() }
         }
     }
 
@@ -259,7 +222,6 @@ private fun ExoVideoBackground(
             exoPlayer.playWhenReady = true
             exoPlayer.play()
         } else {
-            exoPlayer.volume = 0f
             exoPlayer.playWhenReady = false
             exoPlayer.pause()
         }
@@ -323,7 +285,6 @@ private fun CustomUriBackground(
     uriString: String?,
     fallbackAssetFileName: String,
     isPlaybackAllowed: Boolean,
-    ambientAudioEnabled: Boolean,
 ) {
     var decodedDrawable by remember { mutableStateOf<Drawable?>(null) }
     var failedToLoad by remember { mutableStateOf(false) }
@@ -363,7 +324,6 @@ private fun CustomUriBackground(
             context = context,
             videoUri = WallpaperCatalog.buildAssetUri(fallbackAssetFileName),
             isPlaybackAllowed = isPlaybackAllowed,
-            ambientAudioEnabled = ambientAudioEnabled,
         )
         return
     }

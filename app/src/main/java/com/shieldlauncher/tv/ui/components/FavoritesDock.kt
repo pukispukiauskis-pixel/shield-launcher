@@ -43,15 +43,12 @@ fun FavoritesDock(
     dockApps: List<AppInfo>,
     focusedDockApp: AppInfo?,
     monochromeDockEnabled: Boolean,
-    isHistoryStripVisible: Boolean,
     reorderingPackage: String?,
     reorderingLabel: String?,
-    historyFirstFocusRequester: FocusRequester,
     topBarFocusRequester: FocusRequester,
-    hasHistoryForPackage: (String) -> Boolean,
     focusRequesterFor: (String) -> FocusRequester,
     onDockAppFocused: (AppInfo?) -> Unit,
-    onOpenAllAppsDrawer: () -> Unit,
+    onDpadDownFromDock: () -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onAppOptions: (AppInfo) -> Unit,
     onReorderMove: (Int) -> Unit,
@@ -150,7 +147,6 @@ fun FavoritesDock(
                     if (app != null) {
                         key(app.packageName) {
                             val isMovingThis = reorderingPackage == app.packageName
-                            val appHasHistory = hasHistoryForPackage(app.packageName)
 
                             AppTile(
                                 app = app,
@@ -168,12 +164,8 @@ fun FavoritesDock(
                                     }
                                 },
                                 onDpadDown = {
-                                    if (isHistoryStripVisible && appHasHistory) {
-                                        false
-                                    } else {
-                                        onOpenAllAppsDrawer()
-                                        true
-                                    }
+                                    onDpadDownFromDock()
+                                    true
                                 },
                                 onReorderMove = { delta ->
                                     if (delta == -1 || delta == 1) onReorderMove(delta)
@@ -185,9 +177,6 @@ fun FavoritesDock(
                                     .focusRequester(focusRequesterFor(app.packageName))
                                     .focusProperties {
                                         up = topBarFocusRequester
-                                        if (isHistoryStripVisible && appHasHistory) {
-                                            down = historyFirstFocusRequester
-                                        }
                                     },
                             )
                         }

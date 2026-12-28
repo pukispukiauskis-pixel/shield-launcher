@@ -1,18 +1,11 @@
 package com.shieldlauncher.tv.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,11 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.shieldlauncher.tv.ui.theme.ShieldColors
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothStatus
@@ -69,8 +58,7 @@ fun LauncherScreen(
     bundledWallpapers: List<WallpaperEntry>,
     uploadedWallpapers: List<WallpaperEntry>,
     monochromeDockEnabled: Boolean,
-    ambientAudioEnabled: Boolean,
-    forceSilenceAndPauseVideo: Boolean,
+    forcePauseVideo: Boolean,
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     bluetoothStatus: BluetoothStatus,
@@ -99,7 +87,6 @@ fun LauncherScreen(
     onUninstallApp: (AppInfo) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
     onToggleMonochromeDock: () -> Unit,
-    onToggleAmbientAudio: () -> Unit,
     onSelectBundledWallpaper: (String) -> Unit,
     onSelectUploadedWallpaper: (String) -> Unit,
     onDeleteUploadedWallpaper: (String) -> Unit,
@@ -133,8 +120,8 @@ fun LauncherScreen(
     }
 
     var focusedDockApp by remember { mutableStateOf<AppInfo?>(null) }
-    var activeHistoryApp by remember { mutableStateOf<AppInfo?>(null) }
-    var isHistoryStripFocused by remember { mutableStateOf(false) }
+    var lastFocusedDockApp by remember { mutableStateOf<AppInfo?>(null) }
+    var showWatchHistoryOverlay by remember { mutableStateOf(false) }
 
     var showAllAppsDrawer by remember { mutableStateOf(false) }
     var selectedAppForOptions by remember { mutableStateOf<Pair<AppInfo, Boolean>?>(null) }
@@ -147,6 +134,7 @@ fun LauncherScreen(
 
     // OLED Auto-Hide / Ambient Mode: trigger after 12s of remote inactivity on main screen
     val canEnterAmbientMode = !showAllAppsDrawer &&
+        !showWatchHistoryOverlay &&
         reorderSession == null &&
         selectedAppForOptions == null &&
         !showSettingsDialog &&
@@ -177,18 +165,31 @@ fun LauncherScreen(
         label = "oledClockAlpha",
     )
 
-    val activeDockTarget: AppInfo? = focusedDockApp ?: activeHistoryApp ?: dockApps.firstOrNull()
+    val activeDockTarget: AppInfo? = focusedDockApp ?: lastFocusedDockApp ?: dockApps.firstOrNull()
     val activeDockFocusRequester: FocusRequester? = activeDockTarget?.let { dockRequesterFor(it.packageName) }
 
-    val contextualHistoryItems: List<MediaHistoryItem> = remember(activeHistoryApp?.packageName, mediaHistoryByPackage) {
-        val pkg = MediaHistoryLogic.normalizePackage(activeHistoryApp?.packageName)
-            ?: return@remember emptyList()
-        mediaHistoryByPackage[pkg].orEmpty()
+    // Unified Watch History across all apps, sorted by most recent (on-demand only!)
+    val unifiedHistoryItems: List<MediaHistoryItem> = remember(mediaHistoryByPackage) {
+        MediaHistoryLogic.buildUnifiedRecentList(mediaHistoryByPackage)
     }
-    val showHistoryStrip = !showAllAppsDrawer &&
-        !isAmbientMode &&
-        reorderSession == null &&
-        contextualHistoryItems.isNotEmpty()
+
+    val appLabelsByPackage: Map<String, String> = remember(drawerApps, hiddenApps) {
+        buildMap {
+            for (app in drawerApps) {
+                MediaHistoryLogic.normalizePackage(app.packageName)?.let { put(it, app.label) }
+            }
+            for (app in hiddenApps) {
+                MediaHistoryLogic.normalizePackage(app.packageName)?.let { put(it, app.label) }
+            }
+        }
+    }
+
+    // Auto-close history overlay if history was cleared
+    LaunchedEffect(unifiedHistoryItems.isEmpty()) {
+        if (unifiedHistoryItems.isEmpty() && showWatchHistoryOverlay) {
+            showWatchHistoryOverlay = false
+        }
+    }
 
     fun focusDockTile(targetApp: AppInfo? = activeDockTarget) {
         val app = targetApp ?: dockApps.firstOrNull()
@@ -196,7 +197,7 @@ fun LauncherScreen(
             delay(28L)
             if (app != null) {
                 focusedDockApp = app
-                activeHistoryApp = app
+                lastFocusedDockApp = app
                 runCatching { dockRequesterFor(app.packageName).requestFocus() }
             } else {
                 runCatching { settingsFocusRequester.requestFocus() }
@@ -210,7 +211,7 @@ fun LauncherScreen(
             if (firstDock != null) {
                 hasRequestedInitialFocus = true
                 focusedDockApp = firstDock
-                activeHistoryApp = firstDock
+                lastFocusedDockApp = firstDock
                 delay(24L)
                 runCatching { dockRequesterFor(firstDock.packageName).requestFocus() }
             }
@@ -240,8 +241,8 @@ fun LauncherScreen(
                 focusDockTile()
             }
 
-            isHistoryStripFocused -> {
-                isHistoryStripFocused = false
+            showWatchHistoryOverlay -> {
+                showWatchHistoryOverlay = false
                 focusDockTile()
             }
 
@@ -252,19 +253,17 @@ fun LauncherScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 0: Hardware-accelerated 4K OLED video or static wallpaper with optional ambient audio
+        // Layer 0: Hardware-accelerated 4K OLED video or static wallpaper (permanently muted)
         WallpaperBackground(
             selection = backgroundSelection,
-            ambientAudioEnabled = ambientAudioEnabled,
-            forceSilenceAndPause = forceSilenceAndPauseVideo,
+            forcePauseVideo = forcePauseVideo,
         )
 
-        // Layer 1: Minimalist Top Bar
+        // Layer 1: Minimalist Top Bar (Network, Bluetooth, Settings + Update pill when available)
         TopBar(
             weather = weather,
             networkStatus = networkStatus,
             bluetoothStatus = bluetoothStatus,
-            ambientAudioEnabled = ambientAudioEnabled,
             updateState = updateState,
             clockAlpha = clockAlpha,
             controlsAlpha = chromeAlpha,
@@ -272,11 +271,9 @@ fun LauncherScreen(
             downFocusRequester = activeDockFocusRequester,
             onTopBarFocused = {
                 focusedDockApp = null
-                activeHistoryApp = null
-                isHistoryStripFocused = false
+                showWatchHistoryOverlay = false
             },
             onUpdateBadgeClick = onInstallUpdate,
-            onToggleAmbientAudio = onToggleAmbientAudio,
             onBluetoothClick = onOpenBluetoothSettings,
             onNetworkClick = onOpenNetworkSettings,
             onSettingsClick = { showSettingsDialog = true },
@@ -285,80 +282,61 @@ fun LauncherScreen(
                 .padding(horizontal = 44.dp, vertical = 22.dp),
         )
 
-        // Layer 2: Bottom Anchor — Monochrome Glass 6-Slot Dock + Contextual Watch History Strip BELOW + All Apps Hint
-        Column(
+        // Layer 2: Stationary Bottom Anchor — Monochrome Glass 6-Slot Dock (never shifts upward)
+        FavoritesDock(
+            dockApps = dockApps,
+            focusedDockApp = focusedDockApp,
+            monochromeDockEnabled = monochromeDockEnabled,
+            reorderingPackage = reorderSession?.takeIf { it.isInDock }?.packageName,
+            reorderingLabel = reorderSession?.takeIf { it.isInDock }?.label,
+            topBarFocusRequester = settingsFocusRequester,
+            focusRequesterFor = ::dockRequesterFor,
+            onDockAppFocused = { app ->
+                focusedDockApp = app
+                if (app != null) {
+                    lastFocusedDockApp = app
+                }
+            },
+            onDpadDownFromDock = {
+                if (unifiedHistoryItems.isNotEmpty() && reorderSession == null) {
+                    showWatchHistoryOverlay = true
+                }
+            },
+            onLaunchApp = onLaunchApp,
+            onAppOptions = { app -> selectedAppForOptions = app to true },
+            onReorderMove = onReorderMove,
+            onReorderConfirm = onReorderConfirm,
+            onReorderCancel = onReorderCancel,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .alpha(chromeAlpha)
-                .animateContentSize(animationSpec = tween(durationMillis = 240))
-                .padding(start = 44.dp, end = 44.dp, bottom = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            FavoritesDock(
-                dockApps = dockApps,
-                focusedDockApp = focusedDockApp,
-                monochromeDockEnabled = monochromeDockEnabled,
-                isHistoryStripVisible = showHistoryStrip,
-                reorderingPackage = reorderSession?.takeIf { it.isInDock }?.packageName,
-                reorderingLabel = reorderSession?.takeIf { it.isInDock }?.label,
-                historyFirstFocusRequester = historyFirstFocusRequester,
-                topBarFocusRequester = settingsFocusRequester,
-                hasHistoryForPackage = { pkg ->
-                    val normalized = MediaHistoryLogic.normalizePackage(pkg)
-                    normalized != null && !mediaHistoryByPackage[normalized].isNullOrEmpty()
-                },
-                focusRequesterFor = ::dockRequesterFor,
-                onDockAppFocused = { app ->
-                    focusedDockApp = app
-                    if (app != null) {
-                        activeHistoryApp = app
-                        isHistoryStripFocused = false
-                    }
-                },
-                onOpenAllAppsDrawer = {
-                    showAllAppsDrawer = true
-                },
-                onLaunchApp = onLaunchApp,
-                onAppOptions = { app -> selectedAppForOptions = app to true },
-                onReorderMove = onReorderMove,
-                onReorderConfirm = onReorderConfirm,
-                onReorderCancel = onReorderCancel,
-            )
+                .alpha(if (showWatchHistoryOverlay) 0f else chromeAlpha)
+                .padding(start = 44.dp, end = 44.dp, bottom = 22.dp),
+        )
 
-            WatchHistoryStrip(
-                visible = showHistoryStrip,
-                appLabel = activeHistoryApp?.label.orEmpty(),
-                items = contextualHistoryItems,
-                firstItemFocusRequester = historyFirstFocusRequester,
-                returnToDockFocusRequester = activeDockFocusRequester,
-                onHistoryFocusedChanged = { focused ->
-                    isHistoryStripFocused = focused
-                },
-                onOpenAllAppsDrawer = {
-                    showAllAppsDrawer = true
-                },
-                onItemClick = onLaunchMediaHistoryItem,
-            )
+        // Layer 3: On-Demand Unified Watch History Overlay (shown ONLY when DOWN pressed on dock)
+        WatchHistoryStrip(
+            visible = showWatchHistoryOverlay && !showAllAppsDrawer && !isAmbientMode,
+            items = unifiedHistoryItems,
+            appLabelForPackage = { pkg ->
+                val norm = MediaHistoryLogic.normalizePackage(pkg)
+                (norm?.let { appLabelsByPackage[it] })
+                    ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+            },
+            firstItemFocusRequester = historyFirstFocusRequester,
+            onDismiss = {
+                showWatchHistoryOverlay = false
+                focusDockTile()
+            },
+            onItemClick = { item ->
+                showWatchHistoryOverlay = false
+                onLaunchMediaHistoryItem(item)
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 44.dp, end = 44.dp, bottom = 22.dp),
+        )
 
-            Spacer(modifier = Modifier.height(7.dp))
-
-            // Subtle "↓ Visos programėlės (N)" hint at the very bottom edge
-            Text(
-                text = "↓  Visos programėlės (${drawerApps.size})",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.3.sp,
-                color = ShieldColors.TextMuted.copy(alpha = 0.85f),
-                modifier = Modifier
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { showAllAppsDrawer = true })
-                    }
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-            )
-        }
-
-        // Layer 3: Full All Apps Drawer Overlay
+        // Layer 4: Full All Apps Drawer Overlay (accessible from Settings)
         AllAppsDrawerOverlay(
             visible = showAllAppsDrawer,
             apps = drawerApps,
@@ -415,9 +393,11 @@ fun LauncherScreen(
         LauncherSettingsDialog(
             backgroundSelection = backgroundSelection,
             monochromeDockEnabled = monochromeDockEnabled,
+            allAppsCount = drawerApps.size,
             hiddenAppsCount = hiddenApps.size,
             mediaHistoryStatus = mediaHistoryStatus,
             updateState = updateState,
+            onOpenAllApps = { showAllAppsDrawer = true },
             onOpenBackgroundPicker = { showBackgroundDialog = true },
             onToggleMonochromeDock = onToggleMonochromeDock,
             onOpenHiddenApps = { showHiddenAppsDialog = true },

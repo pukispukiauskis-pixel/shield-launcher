@@ -6,7 +6,6 @@ import com.shieldlauncher.tv.data.WallpaperCatalog
 object LauncherDefaults {
     const val DOCK_SLOTS: Int = 6
     const val DEFAULT_MONOCHROME_DOCK: Boolean = true
-    const val DEFAULT_AMBIENT_AUDIO_ENABLED: Boolean = false
 
     const val GITHUB_OWNER: String = BuildConfig.GITHUB_OWNER
     const val GITHUB_REPO: String = BuildConfig.GITHUB_REPO

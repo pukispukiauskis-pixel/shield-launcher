@@ -22,6 +22,8 @@ data class MediaHistoryItem(
     val thumbPath: String?,
     val artUri: String?,
     val timestampMs: Long,
+    val mediaId: String? = null,
+    val mediaUri: String? = null,
 )
 
 data class MediaHistoryStatus(
@@ -50,9 +52,52 @@ object MediaHistoryBus {
 object MediaHistoryLogic {
 
     const val MAX_ITEMS_PER_APP: Int = 6
+    const val MAX_UNIFIED_ITEMS: Int = 18
+
+    private val YOUTUBE_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
 
     fun normalizePackage(raw: String?): String? {
         return raw?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+    }
+
+    fun isYouTubeFamilyPackage(packageName: String?): Boolean {
+        val norm = normalizePackage(packageName) ?: return false
+        return norm.contains("youtube") ||
+            norm.contains("smarttube") ||
+            norm.contains("teamsmart") ||
+            norm.contains("liskovsoft") ||
+            norm.contains("vanced") ||
+            norm.contains("newpipe") ||
+            norm.contains("tizentube")
+    }
+
+    /**
+     * Best-effort deep-link URI resolution for a recorded [MediaHistoryItem]:
+     * 1. Explicit `mediaUri` if captured from MediaMetadata.
+     * 2. YouTube watch URL if `mediaId` is a valid 11-char YouTube video ID on a YouTube/SmartTube package.
+     * 3. Otherwise null (caller falls back to the app's main Leanback/launch intent).
+     */
+    fun resolveDeepLinkUri(item: MediaHistoryItem): String? {
+        val explicitUri = item.mediaUri?.trim()?.takeIf { it.contains(":") && it.length > 4 }
+        if (explicitUri != null) return explicitUri
+
+        val id = item.mediaId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (isYouTubeFamilyPackage(item.packageName) && YOUTUBE_ID_REGEX.matches(id)) {
+            return "https://www.youtube.com/watch?v=$id"
+        }
+        return null
+    }
+
+    fun buildUnifiedRecentList(
+        byPackage: Map<String, List<MediaHistoryItem>>,
+        maxTotal: Int = MAX_UNIFIED_ITEMS,
+    ): List<MediaHistoryItem> {
+        return byPackage.values
+            .asSequence()
+            .flatten()
+            .sortedByDescending { it.timestampMs }
+            .take(maxTotal)
+            .toList()
     }
 
     fun buildItemId(packageName: String, title: String): String {
@@ -78,6 +123,8 @@ object MediaHistoryLogic {
             subtitle = incoming.subtitle?.takeIf { it.isNotBlank() } ?: priorMatch?.subtitle,
             thumbPath = incoming.thumbPath?.takeIf { it.isNotBlank() } ?: priorMatch?.thumbPath,
             artUri = incoming.artUri?.takeIf { it.isNotBlank() } ?: priorMatch?.artUri,
+            mediaId = incoming.mediaId?.takeIf { it.isNotBlank() } ?: priorMatch?.mediaId,
+            mediaUri = incoming.mediaUri?.takeIf { it.isNotBlank() } ?: priorMatch?.mediaUri,
         )
 
         val remaining = existing.filterNot { it.title.trim().lowercase(Locale.ROOT) == incomingKey }
@@ -100,7 +147,9 @@ object MediaHistoryLogic {
                         .put("subtitle", item.subtitle ?: JSONObject.NULL)
                         .put("thumbPath", item.thumbPath ?: JSONObject.NULL)
                         .put("artUri", item.artUri ?: JSONObject.NULL)
-                        .put("ts", item.timestampMs),
+                        .put("ts", item.timestampMs)
+                        .put("mediaId", item.mediaId ?: JSONObject.NULL)
+                        .put("mediaUri", item.mediaUri ?: JSONObject.NULL),
                 )
             }
             root.put(pkg, arr)
@@ -126,6 +175,8 @@ object MediaHistoryLogic {
                 val thumbPath = obj.optString("thumbPath", "").takeIf { it.isNotBlank() && it != "null" }
                 val artUri = obj.optString("artUri", "").takeIf { it.isNotBlank() && it != "null" }
                 val ts = obj.optLong("ts", 0L)
+                val mediaId = obj.optString("mediaId", "").takeIf { it.isNotBlank() && it != "null" }
+                val mediaUri = obj.optString("mediaUri", "").takeIf { it.isNotBlank() && it != "null" }
                 list.add(
                     MediaHistoryItem(
                         id = id,
@@ -135,6 +186,8 @@ object MediaHistoryLogic {
                         thumbPath = thumbPath,
                         artUri = artUri,
                         timestampMs = ts,
+                        mediaId = mediaId,
+                        mediaUri = mediaUri,
                     ),
                 )
             }
@@ -161,6 +214,8 @@ class MediaHistoryStore(context: Context) {
         subtitle: String?,
         artBitmap: Bitmap?,
         artUri: String?,
+        mediaId: String? = null,
+        mediaUri: String? = null,
         timestampMs: Long = System.currentTimeMillis(),
     ): Boolean {
         val normPkg = MediaHistoryLogic.normalizePackage(packageName) ?: return false
@@ -183,6 +238,8 @@ class MediaHistoryStore(context: Context) {
             thumbPath = savedThumbPath,
             artUri = artUri?.trim()?.takeIf { it.isNotEmpty() },
             timestampMs = timestampMs,
+            mediaId = mediaId?.trim()?.takeIf { it.isNotEmpty() },
+            mediaUri = mediaUri?.trim()?.takeIf { it.isNotEmpty() },
         )
 
         val (kept, pruned) = MediaHistoryLogic.upsertAndPrune(existingList, incoming)

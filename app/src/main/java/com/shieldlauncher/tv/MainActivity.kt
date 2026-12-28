@@ -69,8 +69,7 @@ class MainActivity : ComponentActivity() {
     private var uploadedWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO))
     private var monochromeDockEnabled by mutableStateOf(LauncherDefaults.DEFAULT_MONOCHROME_DOCK)
-    private var ambientAudioEnabled by mutableStateOf(LauncherDefaults.DEFAULT_AMBIENT_AUDIO_ENABLED)
-    private var forceSilenceAndPauseVideo by mutableStateOf(false)
+    private var forcePauseVideo by mutableStateOf(false)
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
     private var bluetoothStatus by mutableStateOf(BluetoothStatus.ON_IDLE)
@@ -116,7 +115,6 @@ class MainActivity : ComponentActivity() {
         bluetoothMonitor = BluetoothMonitor(applicationContext)
 
         monochromeDockEnabled = preferences.isMonochromeDockEnabled()
-        ambientAudioEnabled = preferences.isAmbientAudioEnabled()
 
         val discoveredBundled = WallpaperCatalog.listBundledWallpapers(applicationContext)
         val discoveredUploaded = WallpaperCatalog.listUploadedWallpapers(applicationContext)
@@ -161,8 +159,7 @@ class MainActivity : ComponentActivity() {
                     bundledWallpapers = bundledWallpapers,
                     uploadedWallpapers = uploadedWallpapers,
                     monochromeDockEnabled = monochromeDockEnabled,
-                    ambientAudioEnabled = ambientAudioEnabled,
-                    forceSilenceAndPauseVideo = forceSilenceAndPauseVideo,
+                    forcePauseVideo = forcePauseVideo,
                     weather = weatherInfo,
                     networkStatus = networkStatus,
                     bluetoothStatus = bluetoothStatus,
@@ -191,7 +188,6 @@ class MainActivity : ComponentActivity() {
                     onUninstallApp = ::uninstallApp,
                     onOpenAppInfo = ::openAppInfo,
                     onToggleMonochromeDock = ::toggleMonochromeDock,
-                    onToggleAmbientAudio = ::toggleAmbientAudio,
                     onSelectBundledWallpaper = { fileName ->
                         selectBackground(
                             backgroundSelection.copy(
@@ -241,7 +237,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        forceSilenceAndPauseVideo = false
+        forcePauseVideo = false
         recordUserActivity()
         refreshUploadedWallpapers()
         updateManager.resumePendingInstallIfPermitted()
@@ -252,7 +248,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        forceSilenceAndPauseVideo = true
+        forcePauseVideo = true
         super.onPause()
     }
 
@@ -384,12 +380,6 @@ class MainActivity : ComponentActivity() {
         preferences.setMonochromeDockEnabled(next)
     }
 
-    private fun toggleAmbientAudio() {
-        val next = !ambientAudioEnabled
-        ambientAudioEnabled = next
-        preferences.setAmbientAudioEnabled(next)
-    }
-
     private fun recomputeAppLists() {
         dockApps = preferences.resolveDockApps(allInstalledApps)
         drawerApps = preferences.resolveVisibleDrawerApps(allInstalledApps)
@@ -503,19 +493,33 @@ class MainActivity : ComponentActivity() {
         reorderOriginalDrawer = null
     }
 
-    // --- App & Watch History deep-link launching (immediately silence & pause ambient video!) ---
+    // --- App & Watch History deep-link launching (immediately pause background video) ---
 
     private fun launchApp(app: AppInfo) {
-        forceSilenceAndPauseVideo = true
+        forcePauseVideo = true
         runCatching {
             startActivity(app.launchIntent)
         }.onFailure {
-            forceSilenceAndPauseVideo = false
+            forcePauseVideo = false
             Toast.makeText(this, "Nepavyko paleisti ${app.label}", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun launchMediaHistoryItem(item: MediaHistoryItem) {
+        // 1. Best-effort deep link via captured mediaUri or YouTube/SmartTube video ID
+        val deepLinkUri = MediaHistoryLogic.resolveDeepLinkUri(item)
+        if (deepLinkUri != null) {
+            val deepIntent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUri)).apply {
+                setPackage(item.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            forcePauseVideo = true
+            val launched = runCatching { startActivity(deepIntent) }.isSuccess
+            if (launched) return
+            forcePauseVideo = false
+        }
+
+        // 2. Clean fallback to the app's main Leanback / launch intent
         val normPkg = MediaHistoryLogic.normalizePackage(item.packageName)
         val app = allInstalledApps.firstOrNull {
             MediaHistoryLogic.normalizePackage(it.packageName) == normPkg
@@ -524,17 +528,17 @@ class MainActivity : ComponentActivity() {
             launchApp(app)
             return
         }
-        forceSilenceAndPauseVideo = true
+        forcePauseVideo = true
         val fallbackIntent = packageManager.getLeanbackLaunchIntentForPackage(item.packageName)
             ?: packageManager.getLaunchIntentForPackage(item.packageName)
         if (fallbackIntent != null) {
             fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { startActivity(fallbackIntent) }.onFailure {
-                forceSilenceAndPauseVideo = false
+                forcePauseVideo = false
                 Toast.makeText(this, "Nepavyko atidaryti „${item.title}“", Toast.LENGTH_SHORT).show()
             }
         } else {
-            forceSilenceAndPauseVideo = false
+            forcePauseVideo = false
             Toast.makeText(this, "Programėlė nerasta", Toast.LENGTH_SHORT).show()
         }
     }

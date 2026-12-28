@@ -187,9 +187,11 @@ fun AppOptionsDialog(
 fun LauncherSettingsDialog(
     backgroundSelection: BackgroundSelection,
     monochromeDockEnabled: Boolean,
+    allAppsCount: Int,
     hiddenAppsCount: Int,
     mediaHistoryStatus: MediaHistoryStatus,
     updateState: UpdateUiState,
+    onOpenAllApps: () -> Unit,
     onOpenBackgroundPicker: () -> Unit,
     onToggleMonochromeDock: () -> Unit,
     onOpenHiddenApps: () -> Unit,
@@ -225,13 +227,22 @@ fun LauncherSettingsDialog(
             subtitle = "Shield Launcher v${BuildConfig.VERSION_NAME}",
         ) {
             ModalActionRow(
+                label = "Visos programėlės ($allAppsCount)",
+                detail = "Atidaryti visų įdiegtų programėlių tinklelį",
+                onClick = {
+                    onDismiss()
+                    onOpenAllApps()
+                },
+                focusModifier = Modifier.focusRequester(firstFocus),
+            )
+
+            ModalActionRow(
                 label = "Fonas",
                 detail = backgroundLabel,
                 onClick = {
                     onDismiss()
                     onOpenBackgroundPicker()
                 },
-                focusModifier = Modifier.focusRequester(firstFocus),
             )
 
             ModalActionRow(

@@ -144,6 +144,8 @@ class MediaHistoryListenerService : NotificationListenerService() {
                 subtitle = extracted.subtitle,
                 artBitmap = extracted.artBitmap,
                 artUri = extracted.artUri,
+                mediaId = extracted.mediaId,
+                mediaUri = extracted.mediaUri,
             )
         }
     }
@@ -156,6 +158,8 @@ class MediaHistoryListenerService : NotificationListenerService() {
             val subtitle: String?,
             val artBitmap: Bitmap?,
             val artUri: String?,
+            val mediaId: String?,
+            val mediaUri: String?,
         )
 
         fun extractMetadata(metadata: MediaMetadata): ExtractedMetadata? {
@@ -190,11 +194,21 @@ class MediaHistoryListenerService : NotificationListenerService() {
                 metadata.getString(key)?.trim()?.takeIf { it.isNotEmpty() }
             }
 
+            val mediaId = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
+            val mediaUri = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
             return ExtractedMetadata(
                 title = title,
                 subtitle = subtitle,
                 artBitmap = artBitmap,
                 artUri = artUri,
+                mediaId = mediaId,
+                mediaUri = mediaUri,
             )
         }
 
@@ -219,6 +233,8 @@ class MediaHistoryListenerService : NotificationListenerService() {
                         subtitle = extracted.subtitle,
                         artBitmap = extracted.artBitmap,
                         artUri = extracted.artUri,
+                        mediaId = extracted.mediaId,
+                        mediaUri = extracted.mediaUri,
                     )
                 }
             }
