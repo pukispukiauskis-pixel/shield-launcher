@@ -1,0 +1,278 @@
+package com.shieldlauncher.tv.data
+
+import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.input.InputManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.view.InputDevice
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Reactive, zero-polling monitor for minimalist Top Bar status indicators:
+ * 1. Bluetooth audio/headphones via [AudioManager.registerAudioDeviceCallback].
+ * 2. Connected Bluetooth remote/peripheral low battery (< 20%) via broadcast receiver,
+ *    safe reflective bonded-device queries, and API 31+ InputDevice.batteryState fallback.
+ *
+ * Collect inside `repeatOnLifecycle(Lifecycle.State.STARTED)` so all callbacks and receivers
+ * unregister cleanly whenever the launcher stops or goes to background.
+ */
+class DeviceStatusMonitor(
+    private val context: Context,
+) {
+    private val appContext = context.applicationContext
+    private val audioManager =
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val bluetoothAdapter: BluetoothAdapter? =
+        (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    private val inputManager =
+        appContext.getSystemService(Context.INPUT_SERVICE) as? InputManager
+
+    fun observeIndicators(): Flow<TopBarDeviceIndicators> = callbackFlow {
+        val broadcastBatteryLevels = ConcurrentHashMap<String, Int>()
+        val aclConnectedAddresses = ConcurrentHashMap.newKeySet<String>()
+
+        fun emitCurrent() {
+            val indicators = TopBarDeviceIndicators(
+                bluetoothAudioConnected = readBluetoothAudioConnected(),
+                remoteBatteryLow = readRemoteBatteryLow(
+                    broadcastBatteryLevels = broadcastBatteryLevels,
+                    aclConnectedAddresses = aclConnectedAddresses,
+                ),
+            )
+            trySend(indicators)
+        }
+
+        // Initial snapshot
+        emitCurrent()
+
+        // 1. Reactive AudioDeviceCallback for Bluetooth audio outputs (zero polling)
+        val audioCallback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                emitCurrent()
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                emitCurrent()
+            }
+        }
+        val audioCallbackRegistered = runCatching {
+            audioManager?.registerAudioDeviceCallback(audioCallback, null)
+            audioManager != null
+        }.getOrDefault(false)
+
+        // 2. Reactive BroadcastReceiver for Bluetooth battery & ACL connection state
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent == null) return
+                val device = extractBluetoothDevice(intent)
+                val address = runCatching { device?.address }.getOrNull()
+
+                when (intent.action) {
+                    ACTION_BATTERY_LEVEL_CHANGED -> {
+                        val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, BATTERY_LEVEL_UNKNOWN)
+                        if (address != null) {
+                            if (level in 1..100) {
+                                broadcastBatteryLevels[address] = level
+                            } else {
+                                broadcastBatteryLevels.remove(address)
+                            }
+                        }
+                    }
+
+                    BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        if (address != null) {
+                            aclConnectedAddresses.add(address)
+                        }
+                    }
+
+                    BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                        if (address != null) {
+                            aclConnectedAddresses.remove(address)
+                            broadcastBatteryLevels.remove(address)
+                        }
+                    }
+
+                    BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                        val state = intent.getIntExtra(
+                            BluetoothAdapter.EXTRA_STATE,
+                            BluetoothAdapter.STATE_OFF,
+                        )
+                        if (state == BluetoothAdapter.STATE_OFF ||
+                            state == BluetoothAdapter.STATE_TURNING_OFF
+                        ) {
+                            aclConnectedAddresses.clear()
+                            broadcastBatteryLevels.clear()
+                        }
+                    }
+                }
+                emitCurrent()
+            }
+        }
+
+        val filter = IntentFilter().apply {
+            addAction(ACTION_BATTERY_LEVEL_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
+
+        val receiverRegistered = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.registerReceiver(receiver, filter)
+            }
+        }.isSuccess
+
+        awaitClose {
+            if (audioCallbackRegistered) {
+                runCatching { audioManager?.unregisterAudioDeviceCallback(audioCallback) }
+            }
+            if (receiverRegistered) {
+                runCatching { appContext.unregisterReceiver(receiver) }
+            }
+        }
+    }.distinctUntilChanged()
+
+    private fun readBluetoothAudioConnected(): Boolean {
+        return runCatching {
+            val outputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+            DeviceStatusLogic.hasBluetoothAudioOutput(outputs.map { it.type })
+        }.getOrDefault(false)
+    }
+
+    private fun readRemoteBatteryLow(
+        broadcastBatteryLevels: Map<String, Int>,
+        aclConnectedAddresses: Set<String>,
+    ): Boolean {
+        val snapshots = ArrayList<PeripheralBatterySnapshot>()
+
+        // Source A: Bonded Bluetooth peripherals (safe on Shield TV Android 11; permission-guarded on API 31+)
+        val adapter = bluetoothAdapter
+        if (adapter != null && hasBluetoothConnectPermission()) {
+            val isEnabled = runCatching { adapter.isEnabled }.getOrDefault(false)
+            if (isEnabled) {
+                val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+                for (device in bonded) {
+                    val address = runCatching { device.address }.getOrNull() ?: continue
+                    val name = runCatching { device.name }.getOrNull()
+                    val isPeripheralClass = runCatching {
+                        device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL
+                    }.getOrDefault(false)
+
+                    val connected = isDeviceConnectedReflective(device) || (address in aclConnectedAddresses)
+                    val reflectedLevel = getBatteryLevelReflective(device)
+                    val effectiveLevel = when {
+                        reflectedLevel in 1..100 -> reflectedLevel
+                        else -> broadcastBatteryLevels[address] ?: BATTERY_LEVEL_UNKNOWN
+                    }
+
+                    snapshots.add(
+                        PeripheralBatterySnapshot(
+                            id = address,
+                            name = name,
+                            isPeripheralClass = isPeripheralClass,
+                            isConnected = connected,
+                            batteryPercent = effectiveLevel,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // Source B: API 31+ InputDevice.batteryState fallback (no Bluetooth permission required)
+        val im = inputManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && im != null) {
+            runCatching {
+                for (id in im.inputDeviceIds) {
+                    val inputDevice = im.getInputDevice(id) ?: continue
+                    if (inputDevice.isVirtual) continue
+                    val batteryState = inputDevice.batteryState
+                    if (!batteryState.isPresent) continue
+                    val capacity = batteryState.capacity
+                    if (capacity <= 0f || capacity.isNaN()) continue
+                    val percent = (capacity * 100f).toInt().coerceIn(1, 100)
+                    val isRemoteSource = (inputDevice.sources and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD ||
+                        (inputDevice.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                        (inputDevice.sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+                    snapshots.add(
+                        PeripheralBatterySnapshot(
+                            id = "input_$id",
+                            name = inputDevice.name,
+                            isPeripheralClass = isRemoteSource,
+                            isConnected = true,
+                            batteryPercent = percent,
+                        ),
+                    )
+                }
+            }
+        }
+
+        return DeviceStatusLogic.hasLowRemoteBattery(snapshots)
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun isDeviceConnectedReflective(device: BluetoothDevice): Boolean {
+        return try {
+            val method = device.javaClass.getMethod("isConnected")
+            (method.invoke(device) as? Boolean) == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun getBatteryLevelReflective(device: BluetoothDevice): Int {
+        return try {
+            val method = device.javaClass.getMethod("getBatteryLevel")
+            (method.invoke(device) as? Int) ?: BATTERY_LEVEL_UNKNOWN
+        } catch (_: Throwable) {
+            BATTERY_LEVEL_UNKNOWN
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractBluetoothDevice(intent: Intent): BluetoothDevice? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            } else {
+                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+            }
+        }.getOrNull()
+    }
+
+    companion object {
+        private const val ACTION_BATTERY_LEVEL_CHANGED =
+            "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
+        private const val EXTRA_BATTERY_LEVEL =
+            "android.bluetooth.device.extra.BATTERY_LEVEL"
+        private const val BATTERY_LEVEL_UNKNOWN = -1
+    }
+}

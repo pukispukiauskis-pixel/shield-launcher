@@ -25,10 +25,12 @@ import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothMonitor
 import com.shieldlauncher.tv.data.BluetoothStatus
+import com.shieldlauncher.tv.data.DeviceStatusMonitor
 import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
 import com.shieldlauncher.tv.data.NetworkMonitor
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.TopBarDeviceIndicators
 import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.data.WallpaperEntry
 import com.shieldlauncher.tv.data.WeatherInfo
@@ -59,6 +61,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var weatherRepository: WeatherRepository
     private lateinit var networkMonitor: NetworkMonitor
     private lateinit var bluetoothMonitor: BluetoothMonitor
+    private lateinit var deviceStatusMonitor: DeviceStatusMonitor
 
     private var allInstalledApps by mutableStateOf<List<AppInfo>>(emptyList())
     private var dockApps by mutableStateOf<List<AppInfo>>(emptyList())
@@ -75,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
     private var bluetoothStatus by mutableStateOf(BluetoothStatus.ON_IDLE)
+    private var deviceIndicators by mutableStateOf(TopBarDeviceIndicators())
 
     // OLED Auto-Hide / Ambient Mode inactivity tracking
     private var lastInteractionTick by mutableLongStateOf(0L)
@@ -115,6 +119,7 @@ class MainActivity : ComponentActivity() {
         weatherRepository = WeatherRepository()
         networkMonitor = NetworkMonitor(applicationContext)
         bluetoothMonitor = BluetoothMonitor(applicationContext)
+        deviceStatusMonitor = DeviceStatusMonitor(applicationContext)
 
         monochromeDockEnabled = preferences.isMonochromeDockEnabled()
 
@@ -145,6 +150,7 @@ class MainActivity : ComponentActivity() {
         observeInstalledApps()
         observeNetwork()
         observeBluetooth()
+        observeDeviceIndicators()
         startWeatherRefreshLoop()
 
         // Silently check latest GitHub Release on launch
@@ -165,6 +171,7 @@ class MainActivity : ComponentActivity() {
                     weather = weatherInfo,
                     networkStatus = networkStatus,
                     bluetoothStatus = bluetoothStatus,
+                    deviceIndicators = deviceIndicators,
                     dockApps = dockApps,
                     drawerApps = drawerApps,
                     hiddenApps = hiddenApps,
@@ -413,6 +420,16 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             bluetoothMonitor.observeStatus().collect { status ->
                 bluetoothStatus = status
+            }
+        }
+    }
+
+    private fun observeDeviceIndicators() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                deviceStatusMonitor.observeIndicators().collect { indicators ->
+                    deviceIndicators = indicators
+                }
             }
         }
     }

@@ -22,6 +22,7 @@ import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothStatus
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.TopBarDeviceIndicators
 import com.shieldlauncher.tv.data.WallpaperEntry
 import com.shieldlauncher.tv.data.WeatherInfo
 import com.shieldlauncher.tv.media.MediaHistoryItem
@@ -62,6 +63,7 @@ fun LauncherScreen(
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     bluetoothStatus: BluetoothStatus,
+    deviceIndicators: TopBarDeviceIndicators,
     dockApps: List<AppInfo>,
     drawerApps: List<AppInfo>,
     hiddenApps: List<AppInfo>,
@@ -255,6 +257,7 @@ fun LauncherScreen(
             weather = weather,
             networkStatus = networkStatus,
             bluetoothStatus = bluetoothStatus,
+            deviceIndicators = deviceIndicators,
             updateState = updateState,
             clockAlpha = clockAlpha,
             controlsAlpha = chromeAlpha,

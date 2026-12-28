@@ -256,8 +256,7 @@ fun BluetoothStatusIcon(
 }
 
 @Composable
-fun SoundToggleIcon(
-    isMuted: Boolean,
+fun HeadphonesStatusIcon(
     tint: Color,
     size: Dp = 18.dp,
     modifier: Modifier = Modifier,
@@ -268,52 +267,78 @@ fun SoundToggleIcon(
         val sw = w * 0.105f
         val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Minimalist speaker cone
-        val speaker = Path().apply {
-            moveTo(w * 0.14f, h * 0.38f)
-            lineTo(w * 0.32f, h * 0.38f)
-            lineTo(w * 0.52f, h * 0.20f)
-            lineTo(w * 0.52f, h * 0.80f)
-            lineTo(w * 0.32f, h * 0.62f)
-            lineTo(w * 0.14f, h * 0.62f)
-            close()
-        }
-        drawPath(path = speaker, color = tint, style = stroke)
+        // Minimalist headband arc
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.16f, h * 0.16f),
+            size = Size(w * 0.68f, h * 0.68f),
+            style = stroke,
+        )
+        // Left earcup
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.50f),
+            size = Size(w * 0.18f, h * 0.34f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = stroke,
+        )
+        // Right earcup
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.68f, h * 0.50f),
+            size = Size(w * 0.18f, h * 0.34f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = stroke,
+        )
+    }
+}
 
-        if (isMuted) {
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.66f, h * 0.38f),
-                end = Offset(w * 0.88f, h * 0.62f),
-                strokeWidth = sw,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.88f, h * 0.38f),
-                end = Offset(w * 0.66f, h * 0.62f),
-                strokeWidth = sw,
-                cap = StrokeCap.Round,
-            )
-        } else {
-            drawArc(
-                color = tint,
-                startAngle = -45f,
-                sweepAngle = 90f,
-                useCenter = false,
-                topLeft = Offset(w * 0.44f, h * 0.32f),
-                size = Size(w * 0.28f, h * 0.36f),
-                style = stroke,
-            )
-            drawArc(
-                color = tint,
-                startAngle = -50f,
-                sweepAngle = 100f,
-                useCenter = false,
-                topLeft = Offset(w * 0.44f, h * 0.18f),
-                size = Size(w * 0.44f, h * 0.64f),
-                style = stroke,
-            )
-        }
+@Composable
+fun LowBatteryStatusIcon(
+    tint: Color,
+    size: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.105f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Battery terminal cap on top
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.40f, h * 0.13f),
+            end = Offset(w * 0.60f, h * 0.13f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round,
+        )
+        // Battery body outline
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.25f, h * 0.22f),
+            size = Size(w * 0.50f, h * 0.66f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+            style = stroke,
+        )
+        // Single low-battery bar at bottom
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.37f, h * 0.74f),
+            end = Offset(w * 0.63f, h * 0.74f),
+            strokeWidth = sw * 1.15f,
+            cap = StrokeCap.Round,
+        )
+        // Subtle exclamation alert inside upper body
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.36f),
+            end = Offset(w * 0.50f, h * 0.54f),
+            strokeWidth = sw * 0.95f,
+            cap = StrokeCap.Round,
+        )
     }
 }

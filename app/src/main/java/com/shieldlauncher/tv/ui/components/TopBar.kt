@@ -1,9 +1,13 @@
 package com.shieldlauncher.tv.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.shieldlauncher.tv.data.BluetoothStatus
 import com.shieldlauncher.tv.data.LithuanianTimeHelper
 import com.shieldlauncher.tv.data.NetworkStatus
+import com.shieldlauncher.tv.data.TopBarDeviceIndicators
 import com.shieldlauncher.tv.data.WeatherInfo
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import com.shieldlauncher.tv.update.ReleaseInfo
@@ -66,6 +71,7 @@ fun TopBar(
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
     bluetoothStatus: BluetoothStatus,
+    deviceIndicators: TopBarDeviceIndicators,
     updateState: UpdateUiState,
     clockAlpha: Float,
     controlsAlpha: Float,
@@ -210,6 +216,38 @@ fun TopBar(
                 onFocused = onTopBarFocused,
                 onClick = onBluetoothClick,
             )
+            // Subtle non-focusable status indicators right next to the network icon
+            // (hidden by default; appear ONLY when BT audio is connected or remote battery < 20%)
+            AnimatedVisibility(
+                visible = deviceIndicators.bluetoothAudioConnected,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180)),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    HeadphonesStatusIcon(
+                        tint = ShieldColors.TextSecondary,
+                        size = 18.dp,
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = deviceIndicators.remoteBatteryLow,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180)),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LowBatteryStatusIcon(
+                        tint = Color(0xFFFF7043),
+                        size = 18.dp,
+                    )
+                }
+            }
             NetworkIconButton(
                 status = networkStatus,
                 focusModifier = downModifier,

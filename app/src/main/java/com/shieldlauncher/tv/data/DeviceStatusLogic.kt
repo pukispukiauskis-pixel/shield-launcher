@@ -1,0 +1,70 @@
+package com.shieldlauncher.tv.data
+
+import java.util.Locale
+
+data class TopBarDeviceIndicators(
+    val bluetoothAudioConnected: Boolean = false,
+    val remoteBatteryLow: Boolean = false,
+)
+
+data class PeripheralBatterySnapshot(
+    val id: String,
+    val name: String?,
+    val isPeripheralClass: Boolean,
+    val isConnected: Boolean,
+    val batteryPercent: Int,
+)
+
+/**
+ * Pure, unit-testable filtering and threshold logic for minimalist Top Bar status indicators:
+ * 1. Connected Bluetooth audio output devices (A2DP, BLE headset/speaker, hearing aid).
+ * 2. Connected Bluetooth remote/peripheral battery strictly in 1..19%.
+ */
+object DeviceStatusLogic {
+
+    // Mirrors android.media.AudioDeviceInfo constants for pure JVM testability
+    const val TYPE_BLUETOOTH_A2DP: Int = 8
+    const val TYPE_HEARING_AID: Int = 23
+    const val TYPE_BLE_HEADSET: Int = 26
+    const val TYPE_BLE_SPEAKER: Int = 27
+
+    const val LOW_BATTERY_MIN_PERCENT: Int = 1
+    const val LOW_BATTERY_MAX_PERCENT: Int = 19
+
+    fun isBluetoothAudioOutputType(deviceType: Int): Boolean {
+        return deviceType == TYPE_BLUETOOTH_A2DP ||
+            deviceType == TYPE_BLE_HEADSET ||
+            deviceType == TYPE_BLE_SPEAKER ||
+            deviceType == TYPE_HEARING_AID
+    }
+
+    fun hasBluetoothAudioOutput(outputDeviceTypes: Collection<Int>): Boolean {
+        return outputDeviceTypes.any(::isBluetoothAudioOutputType)
+    }
+
+    fun isRemoteOrPeripheral(name: String?, isPeripheralClass: Boolean): Boolean {
+        if (isPeripheralClass) return true
+        val norm = name?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (norm.isEmpty()) return false
+        return norm.contains("shield") ||
+            norm.contains("remote") ||
+            norm.contains("controller") ||
+            norm.contains("gamepad")
+    }
+
+    /**
+     * Triggers low-battery warning ONLY for valid percentages strictly in 1..19.
+     * Ignores unknown (-1), invalid (0), and healthy (>= 20) levels.
+     */
+    fun isLowBatteryPercent(batteryPercent: Int): Boolean {
+        return batteryPercent in LOW_BATTERY_MIN_PERCENT..LOW_BATTERY_MAX_PERCENT
+    }
+
+    fun hasLowRemoteBattery(devices: Collection<PeripheralBatterySnapshot>): Boolean {
+        return devices.any { device ->
+            device.isConnected &&
+                isRemoteOrPeripheral(device.name, device.isPeripheralClass) &&
+                isLowBatteryPercent(device.batteryPercent)
+        }
+    }
+}
