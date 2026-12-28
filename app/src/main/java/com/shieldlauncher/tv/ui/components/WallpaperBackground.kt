@@ -43,6 +43,7 @@ import androidx.media3.ui.PlayerView
 import com.shieldlauncher.tv.R
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
+import com.shieldlauncher.tv.data.DynamicWallpaperLogic
 import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.ui.theme.ShieldColors
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +66,7 @@ import java.io.File
 fun WallpaperBackground(
     selection: BackgroundSelection,
     forcePauseVideo: Boolean,
+    dynamicWallpaperFile: File? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -87,62 +89,79 @@ fun WallpaperBackground(
     }
 
     val isPlaybackAllowed = isResumed && !forcePauseVideo
+    val activeDynamicFile = dynamicWallpaperFile?.takeIf { it.isFile }
+
+    // Resolve unified video URI if the active source is a video (allows seamless ExoPlayer reuse + deduplication)
+    val activeVideoUri: Uri? = remember(
+        activeDynamicFile?.absolutePath,
+        selection.mode,
+        selection.assetFileName,
+        selection.uploadedFileName,
+    ) {
+        when {
+            activeDynamicFile != null -> {
+                if (DynamicWallpaperLogic.isVideoFileName(activeDynamicFile.name)) {
+                    Uri.fromFile(activeDynamicFile)
+                } else {
+                    null
+                }
+            }
+
+            selection.mode == BackgroundMode.DEFAULT_VIDEO -> {
+                WallpaperCatalog.buildAssetUri(selection.assetFileName)
+            }
+
+            selection.mode == BackgroundMode.UPLOADED_FILE -> {
+                val uploadedFile = selection.uploadedFileName?.let {
+                    WallpaperCatalog.getUploadedFile(context, it)
+                }
+                when {
+                    uploadedFile == null -> WallpaperCatalog.buildAssetUri(selection.assetFileName)
+                    WallpaperCatalog.isVideoFile(uploadedFile.name) -> Uri.fromFile(uploadedFile)
+                    else -> null
+                }
+            }
+
+            else -> null
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
-                if (selection.mode == BackgroundMode.PURE_BLACK) {
+                if (activeDynamicFile == null && selection.mode == BackgroundMode.PURE_BLACK) {
                     ShieldColors.PureBlack
                 } else {
                     ShieldColors.DeepBackdrop
                 },
             ),
     ) {
-        when (selection.mode) {
-            BackgroundMode.PURE_BLACK -> Unit
-
-            BackgroundMode.DEFAULT_VIDEO -> {
-                val uri = remember(selection.assetFileName) {
-                    WallpaperCatalog.buildAssetUri(selection.assetFileName)
-                }
+        when {
+            activeVideoUri != null -> {
                 ExoVideoBackground(
                     context = context,
-                    videoUri = uri,
+                    videoUri = activeVideoUri,
                     isPlaybackAllowed = isPlaybackAllowed,
                 )
             }
 
-            BackgroundMode.UPLOADED_FILE -> {
-                val fileName = selection.uploadedFileName
-                val uploadedFile = remember(context, fileName) {
-                    fileName?.let { WallpaperCatalog.getUploadedFile(context, it) }
+            activeDynamicFile != null -> {
+                UploadedStaticImageBackground(file = activeDynamicFile)
+            }
+
+            selection.mode == BackgroundMode.PURE_BLACK -> Unit
+
+            selection.mode == BackgroundMode.UPLOADED_FILE -> {
+                val uploadedFile = remember(context, selection.uploadedFileName) {
+                    selection.uploadedFileName?.let { WallpaperCatalog.getUploadedFile(context, it) }
                 }
-                when {
-                    uploadedFile == null -> {
-                        // Fallback cleanly to bundled video if uploaded file was deleted
-                        ExoVideoBackground(
-                            context = context,
-                            videoUri = WallpaperCatalog.buildAssetUri(selection.assetFileName),
-                            isPlaybackAllowed = isPlaybackAllowed,
-                        )
-                    }
-
-                    WallpaperCatalog.isVideoFile(uploadedFile.name) -> {
-                        ExoVideoBackground(
-                            context = context,
-                            videoUri = Uri.fromFile(uploadedFile),
-                            isPlaybackAllowed = isPlaybackAllowed,
-                        )
-                    }
-
-                    else -> {
-                        UploadedStaticImageBackground(file = uploadedFile)
-                    }
+                if (uploadedFile != null) {
+                    UploadedStaticImageBackground(file = uploadedFile)
                 }
             }
 
-            BackgroundMode.CUSTOM_URI -> {
+            selection.mode == BackgroundMode.CUSTOM_URI -> {
                 CustomUriBackground(
                     context = context,
                     uriString = selection.customUri,
@@ -177,8 +196,13 @@ private fun ExoVideoBackground(
             }
     }
 
-    // Load or switch active video URI on the same ExoPlayer instance
-    LaunchedEffect(exoPlayer, videoUri) {
+    // Deduplicate reloads: NEVER restart video playback if the resolved URI string has not changed
+    val uriKey = videoUri.toString()
+    var lastLoadedUriKey by remember(exoPlayer) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(exoPlayer, uriKey) {
+        if (lastLoadedUriKey == uriKey) return@LaunchedEffect
+        lastLoadedUriKey = uriKey
         exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
         exoPlayer.prepare()
         val shouldPlay = isPlaybackAllowed &&

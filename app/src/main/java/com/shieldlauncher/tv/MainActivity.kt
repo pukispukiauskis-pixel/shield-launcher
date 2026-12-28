@@ -26,7 +26,11 @@ import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothMonitor
 import com.shieldlauncher.tv.data.BluetoothStatus
+import com.shieldlauncher.tv.data.CityGeocodeResult
 import com.shieldlauncher.tv.data.DeviceStatusMonitor
+import com.shieldlauncher.tv.data.DynamicWallpaperLogic
+import com.shieldlauncher.tv.data.DynamicWallpaperStorage
+import com.shieldlauncher.tv.data.DynamicWallpaperUiState
 import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
 import com.shieldlauncher.tv.data.NetworkMonitor
@@ -52,6 +56,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
 
@@ -74,6 +80,8 @@ class MainActivity : ComponentActivity() {
     private var bundledWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var uploadedWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO))
+    private var dynamicWallpaperFile by mutableStateOf<File?>(null)
+    private var dynamicWallpaperState by mutableStateOf(DynamicWallpaperUiState())
     private var monochromeDockEnabled by mutableStateOf(LauncherDefaults.DEFAULT_MONOCHROME_DOCK)
     private var forcePauseVideo by mutableStateOf(false)
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
@@ -90,6 +98,16 @@ class MainActivity : ComponentActivity() {
     private var reorderSession by mutableStateOf<ReorderSession?>(null)
     private var reorderOriginalDock: List<AppInfo>? = null
     private var reorderOriginalDrawer: List<AppInfo>? = null
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        // Re-scan folder & resolve wallpaper immediately (falls back cleanly if denied)
+        refreshDynamicWallpapersAndWeather(
+            forceWeatherFetch = false,
+            requestPermissionIfMissing = false,
+        )
+    }
 
     private val backgroundDocumentPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -123,6 +141,11 @@ class MainActivity : ComponentActivity() {
         deviceStatusMonitor = DeviceStatusMonitor(applicationContext)
 
         monochromeDockEnabled = preferences.isMonochromeDockEnabled()
+        dynamicWallpaperState = DynamicWallpaperUiState(
+            enabled = preferences.isDynamicWallpapersEnabled(),
+            cityName = preferences.getDynamicCityName(),
+            hasStoragePermission = DynamicWallpaperStorage.hasStoragePermission(applicationContext),
+        )
 
         val discoveredBundled = WallpaperCatalog.listBundledWallpapers(applicationContext)
         val discoveredUploaded = WallpaperCatalog.listUploadedWallpapers(applicationContext)
@@ -153,6 +176,7 @@ class MainActivity : ComponentActivity() {
         observeBluetooth()
         observeDeviceIndicators()
         startWeatherRefreshLoop()
+        startDynamicWallpaperRefreshLoop()
 
         // Silently check latest GitHub Release on launch
         lifecycleScope.launch {
@@ -165,6 +189,8 @@ class MainActivity : ComponentActivity() {
             ShieldLauncherTheme {
                 LauncherScreen(
                     backgroundSelection = backgroundSelection,
+                    dynamicWallpaperFile = dynamicWallpaperFile,
+                    dynamicWallpaperState = dynamicWallpaperState,
                     bundledWallpapers = bundledWallpapers,
                     uploadedWallpapers = uploadedWallpapers,
                     monochromeDockEnabled = monochromeDockEnabled,
@@ -222,6 +248,14 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onPickBackgroundFromStorage = ::launchBackgroundPicker,
+                    onToggleDynamicWallpapers = ::toggleDynamicWallpapers,
+                    onSaveDynamicCity = ::saveDynamicCity,
+                    onRefreshDynamicWallpapers = {
+                        refreshDynamicWallpapersAndWeather(
+                            forceWeatherFetch = true,
+                            requestPermissionIfMissing = true,
+                        )
+                    },
                     onOpenUsbFileManager = ::openUsbFileManager,
                     onOpenBluetoothSettings = ::openBluetoothSettings,
                     onOpenNetworkSettings = ::openNetworkSettings,
@@ -253,6 +287,10 @@ class MainActivity : ComponentActivity() {
         refreshUploadedWallpapers()
         updateManager.resumePendingInstallIfPermitted()
         refreshMediaHistory()
+        refreshDynamicWallpapersAndWeather(
+            forceWeatherFetch = false,
+            requestPermissionIfMissing = false,
+        )
         lifecycleScope.launch {
             updateManager.checkForUpdatesIfStale()
         }
@@ -441,10 +479,188 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
                     weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
-                    delay(30 * 60 * 1000L)
+                    delay(WEATHER_REFRESH_INTERVAL_MS)
                 }
             }
         }
+    }
+
+    // --- Dynamic Wallpapers (12 months + sunrise/sunset + live Open-Meteo weather) ---
+
+    private fun startDynamicWallpaperRefreshLoop() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    refreshDynamicWallpapersAndWeather(
+                        forceWeatherFetch = false,
+                        requestPermissionIfMissing = false,
+                    )
+                    delay(WEATHER_REFRESH_INTERVAL_MS)
+                }
+            }
+        }
+    }
+
+    private fun toggleDynamicWallpapers() {
+        val nextEnabled = !preferences.isDynamicWallpapersEnabled()
+        preferences.setDynamicWallpapersEnabled(nextEnabled)
+        dynamicWallpaperState = dynamicWallpaperState.copy(enabled = nextEnabled)
+
+        if (!nextEnabled) {
+            dynamicWallpaperFile = null
+            refreshDynamicWallpapersAndWeather(
+                forceWeatherFetch = false,
+                requestPermissionIfMissing = false,
+            )
+        } else {
+            refreshDynamicWallpapersAndWeather(
+                forceWeatherFetch = false,
+                requestPermissionIfMissing = true,
+            )
+        }
+    }
+
+    private fun saveDynamicCity(rawQuery: String) {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) {
+            dynamicWallpaperState = dynamicWallpaperState.copy(
+                cityFeedback = "Įveskite miesto pavadinimą",
+                cityFeedbackIsError = true,
+            )
+            return
+        }
+
+        lifecycleScope.launch {
+            dynamicWallpaperState = dynamicWallpaperState.copy(
+                isSavingCity = true,
+                cityFeedback = null,
+                cityFeedbackIsError = false,
+            )
+
+            when (val result = weatherRepository.geocodeCity(query)) {
+                is CityGeocodeResult.Success -> {
+                    preferences.saveDynamicCity(
+                        displayName = result.city.displayName,
+                        latitude = result.city.latitude,
+                        longitude = result.city.longitude,
+                    )
+                    dynamicWallpaperState = dynamicWallpaperState.copy(
+                        isSavingCity = false,
+                        cityName = result.city.displayName,
+                        cityFeedback = "Išsaugota: ${result.city.displayName}",
+                        cityFeedbackIsError = false,
+                    )
+                    refreshDynamicWallpapersAndWeather(
+                        forceWeatherFetch = true,
+                        requestPermissionIfMissing = false,
+                    )
+                }
+
+                CityGeocodeResult.NotFound -> {
+                    dynamicWallpaperState = dynamicWallpaperState.copy(
+                        isSavingCity = false,
+                        cityFeedback = "Miestas „$query“ nerastas",
+                        cityFeedbackIsError = true,
+                    )
+                }
+
+                CityGeocodeResult.NetworkError -> {
+                    dynamicWallpaperState = dynamicWallpaperState.copy(
+                        isSavingCity = false,
+                        cityFeedback = "Nepavyko prisijungti prie Open-Meteo (patikrinkite tinklą)",
+                        cityFeedbackIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun refreshDynamicWallpapersAndWeather(
+        forceWeatherFetch: Boolean,
+        requestPermissionIfMissing: Boolean,
+    ) {
+        if (requestPermissionIfMissing && !DynamicWallpaperStorage.hasStoragePermission(applicationContext)) {
+            runCatching {
+                storagePermissionLauncher.launch(DynamicWallpaperStorage.requiredStoragePermissions())
+            }
+        }
+
+        lifecycleScope.launch {
+            if (forceWeatherFetch) {
+                dynamicWallpaperState = dynamicWallpaperState.copy(isRefreshing = true)
+            }
+
+            val enabled = preferences.isDynamicWallpapersEnabled()
+            val cityName = preferences.getDynamicCityName()
+            val lat = preferences.getDynamicLatitude()
+            val lon = preferences.getDynamicLongitude()
+
+            val cached = preferences.getCachedDynamicWeather()
+            val nowMs = System.currentTimeMillis()
+            val shouldFetchWeather = forceWeatherFetch ||
+                (enabled && (cached == null || (nowMs - cached.fetchedAtMs) >= WEATHER_REFRESH_INTERVAL_MS))
+
+            val liveSnapshot = if (shouldFetchWeather) {
+                weatherRepository.fetchDynamicWeather(lat, lon)?.also { fresh ->
+                    preferences.saveCachedDynamicWeather(fresh)
+                }
+            } else {
+                null
+            }
+
+            val effectiveSnapshot = liveSnapshot ?: cached
+
+            val (scanResult, cal) = withContext(Dispatchers.IO) {
+                DynamicWallpaperStorage.scanFolder(applicationContext) to Calendar.getInstance()
+            }
+
+            val month1To12 = cal.get(Calendar.MONTH) + 1
+            val localHour = cal.get(Calendar.HOUR_OF_DAY)
+            val period = DynamicWallpaperLogic.resolveDayPeriod(
+                isDayFromApi = effectiveSnapshot?.isDay,
+                localHourOfDay = localHour,
+            )
+            val weatherTag = DynamicWallpaperLogic.mapWmoCodeToWeatherTag(effectiveSnapshot?.weatherCode)
+            val stateSummary = DynamicWallpaperLogic.formatStateSummary(month1To12, period, weatherTag)
+
+            val matchedFileName = if (scanResult.hasPermission) {
+                DynamicWallpaperLogic.resolveBestMatchingFileName(
+                    availableFileNames = scanResult.supportedFileNames,
+                    month1To12 = month1To12,
+                    period = period,
+                    weather = weatherTag,
+                )
+            } else {
+                null
+            }
+
+            val resolvedFile = if (enabled && matchedFileName != null) {
+                withContext(Dispatchers.IO) {
+                    DynamicWallpaperStorage.resolveExistingFile(matchedFileName)
+                }
+            } else {
+                null
+            }
+
+            // Deduplicate state update: never reload ExoPlayer/image if resolved path did not change
+            if (resolvedFile?.absolutePath != dynamicWallpaperFile?.absolutePath) {
+                dynamicWallpaperFile = resolvedFile
+            }
+
+            dynamicWallpaperState = dynamicWallpaperState.copy(
+                enabled = enabled,
+                cityName = cityName,
+                hasStoragePermission = scanResult.hasPermission,
+                detectedFileCount = scanResult.detectedFileCount,
+                stateSummary = stateSummary,
+                matchedFileName = if (enabled && resolvedFile != null) resolvedFile.name else null,
+                isRefreshing = false,
+            )
+        }
+    }
+
+    companion object {
+        private const val WEATHER_REFRESH_INTERVAL_MS = 30 * 60 * 1000L
     }
 
     // --- Dock & Drawer Reordering ---

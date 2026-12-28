@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +55,8 @@ import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.data.DynamicWallpaperStorage
+import com.shieldlauncher.tv.data.DynamicWallpaperUiState
 import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.data.WallpaperEntry
 import com.shieldlauncher.tv.media.MediaHistoryStatus
@@ -186,6 +190,7 @@ fun AppOptionsDialog(
 @Composable
 fun LauncherSettingsDialog(
     backgroundSelection: BackgroundSelection,
+    dynamicWallpaperState: DynamicWallpaperUiState,
     monochromeDockEnabled: Boolean,
     allAppsCount: Int,
     hiddenAppsCount: Int,
@@ -193,6 +198,7 @@ fun LauncherSettingsDialog(
     updateState: UpdateUiState,
     onOpenAllApps: () -> Unit,
     onOpenBackgroundPicker: () -> Unit,
+    onOpenDynamicWallpapers: () -> Unit,
     onToggleMonochromeDock: () -> Unit,
     onOpenHiddenApps: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
@@ -242,6 +248,21 @@ fun LauncherSettingsDialog(
                 onClick = {
                     onDismiss()
                     onOpenBackgroundPicker()
+                },
+            )
+
+            ModalActionRow(
+                label = "Dinaminiai fonai (12 mėn. + orai)",
+                detail = if (dynamicWallpaperState.enabled) {
+                    val activeName = dynamicWallpaperState.matchedFileName ?: "Numatytasis fonas"
+                    "Įjungta · $activeName"
+                } else {
+                    "Išjungta · Automatinis fonas pagal mėnesį, paros metą ir orus"
+                },
+                accent = dynamicWallpaperState.enabled,
+                onClick = {
+                    onDismiss()
+                    onOpenDynamicWallpapers()
                 },
             )
 
@@ -377,6 +398,143 @@ fun LauncherSettingsDialog(
 
             ModalActionRow(
                 label = "Uždaryti",
+                onClick = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+fun DynamicWallpapersDialog(
+    state: DynamicWallpaperUiState,
+    onToggleEnabled: () -> Unit,
+    onSaveCity: (String) -> Unit,
+    onRefreshNow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val firstFocus = remember { FocusRequester() }
+    var cityInput by remember(state.cityName) { mutableStateOf(state.cityName) }
+
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
+        GlassModalSurface(
+            title = "Dinaminiai fonai (12 mėn. + orai)",
+            subtitle = "Automatiškai parenka 4K vaizdo įrašą arba paveikslėlį pagal mėnesį, paros metą ir orus",
+            minWidth = 460.dp,
+            maxWidth = 600.dp,
+        ) {
+            ModalActionRow(
+                label = if (state.enabled) "Dinaminiai fonai: Įjungta" else "Dinaminiai fonai: Išjungta",
+                detail = if (state.enabled) {
+                    "Aktyvuota · Paspauskite OK norėdami išjungti"
+                } else {
+                    "Išjungta · Paspauskite OK norėdami įjungti (naudoja ${DynamicWallpaperStorage.FOLDER_DISPLAY_PATH})"
+                },
+                accent = state.enabled,
+                onClick = onToggleEnabled,
+                focusModifier = Modifier.focusRequester(firstFocus),
+            )
+
+            SectionMiniLabel("Miestas orams (Open-Meteo)")
+
+            OutlinedTextField(
+                value = cityInput,
+                onValueChange = { cityInput = it },
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = "Pvz., Vilnius, Kaunas, Pasvalys…",
+                        fontSize = 13.sp,
+                        color = ShieldColors.TextMuted,
+                    )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = ShieldColors.TextPrimary,
+                    unfocusedTextColor = ShieldColors.TextPrimary,
+                    focusedBorderColor = ShieldColors.FocusOrange,
+                    unfocusedBorderColor = ShieldColors.GlassBorder,
+                    focusedContainerColor = Color(0x880B0D14),
+                    unfocusedContainerColor = Color(0x660B0D14),
+                    cursorColor = ShieldColors.FocusOrange,
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            ModalActionRow(
+                label = if (state.isSavingCity) "Ieškoma miesto…" else "Išsaugoti miestą",
+                detail = when {
+                    !state.cityFeedback.isNullOrBlank() -> state.cityFeedback
+                    state.cityName.isNotBlank() -> "Dabartinis miestas: ${state.cityName}"
+                    else -> "Randa koordinates per Open-Meteo (be API rakto)"
+                },
+                accent = !state.cityFeedbackIsError && !state.cityFeedback.isNullOrBlank(),
+                destructive = state.cityFeedbackIsError,
+                onClick = {
+                    if (!state.isSavingCity) {
+                        onSaveCity(cityInput)
+                    }
+                },
+            )
+
+            SectionMiniLabel("Būsena")
+
+            // Compact read-only status summary card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0x990A0C12))
+                    .border(1.dp, ShieldColors.GlassBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                val permissionLabel = if (state.hasStoragePermission) "Suteiktas" else "Nesuteiktas"
+                val matchedLabel = state.matchedFileName ?: "Numatytasis fonas"
+                val stateLabel = state.stateSummary.ifBlank { "—" }
+
+                Text(
+                    text = "Aplankas: ${DynamicWallpaperStorage.FOLDER_DISPLAY_PATH}",
+                    fontSize = 11.5.sp,
+                    color = ShieldColors.TextSecondary,
+                )
+                Text(
+                    text = "Leidimas: $permissionLabel · Aptikta failų: ${state.detectedFileCount}",
+                    fontSize = 11.5.sp,
+                    color = if (state.hasStoragePermission) ShieldColors.TextSecondary else Color(0xFFFFAB91),
+                )
+                Text(
+                    text = "Būsena: $stateLabel",
+                    fontSize = 11.5.sp,
+                    color = ShieldColors.TextPrimary,
+                )
+                Text(
+                    text = "Aktyvus fonas: $matchedLabel",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ShieldColors.AmberBright,
+                )
+            }
+
+            ModalActionRow(
+                label = if (state.isRefreshing) "Atnaujinama…" else "Atnaujinti fonus ir orus",
+                detail = "Iš naujo nuskaito aplanką ir atnaujina Open-Meteo orus",
+                accent = true,
+                onClick = {
+                    if (!state.isRefreshing) {
+                        onRefreshNow()
+                    }
+                },
+            )
+
+            ModalActionRow(
+                label = "Atgal",
                 onClick = onDismiss,
             )
         }

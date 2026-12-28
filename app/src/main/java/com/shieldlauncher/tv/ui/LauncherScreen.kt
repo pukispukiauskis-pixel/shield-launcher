@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothStatus
+import com.shieldlauncher.tv.data.DynamicWallpaperUiState
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.TopBarDeviceIndicators
 import com.shieldlauncher.tv.data.WallpaperEntry
@@ -33,6 +34,7 @@ import com.shieldlauncher.tv.ui.components.AppOptionsDialog
 import com.shieldlauncher.tv.ui.components.BackgroundPickerDialog
 import com.shieldlauncher.tv.ui.components.BrowserUploadDialog
 import com.shieldlauncher.tv.ui.components.DeleteUploadedWallpaperDialog
+import com.shieldlauncher.tv.ui.components.DynamicWallpapersDialog
 import com.shieldlauncher.tv.ui.components.FavoritesDock
 import com.shieldlauncher.tv.ui.components.HiddenAppsDialog
 import com.shieldlauncher.tv.ui.components.LauncherSettingsDialog
@@ -44,6 +46,7 @@ import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 private const val OLED_AMBIENT_TIMEOUT_MS = 12_000L
 
@@ -56,6 +59,8 @@ data class ReorderSession(
 @Composable
 fun LauncherScreen(
     backgroundSelection: BackgroundSelection,
+    dynamicWallpaperFile: File?,
+    dynamicWallpaperState: DynamicWallpaperUiState,
     bundledWallpapers: List<WallpaperEntry>,
     uploadedWallpapers: List<WallpaperEntry>,
     monochromeDockEnabled: Boolean,
@@ -95,6 +100,9 @@ fun LauncherScreen(
     onWallpapersChanged: () -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickBackgroundFromStorage: () -> Unit,
+    onToggleDynamicWallpapers: () -> Unit,
+    onSaveDynamicCity: (String) -> Unit,
+    onRefreshDynamicWallpapers: () -> Unit,
     onOpenUsbFileManager: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
@@ -131,6 +139,7 @@ fun LauncherScreen(
     var selectedAppForOptions by remember { mutableStateOf<Pair<AppInfo, Boolean>?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showBackgroundDialog by remember { mutableStateOf(false) }
+    var showDynamicWallpapersDialog by remember { mutableStateOf(false) }
     var showBrowserUploadDialog by remember { mutableStateOf(false) }
     var showDeleteWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
@@ -143,6 +152,7 @@ fun LauncherScreen(
         selectedAppForOptions == null &&
         !showSettingsDialog &&
         !showBackgroundDialog &&
+        !showDynamicWallpapersDialog &&
         !showBrowserUploadDialog &&
         !showDeleteWallpaperDialog &&
         !showHiddenAppsDialog &&
@@ -225,6 +235,7 @@ fun LauncherScreen(
             selectedAppForOptions != null -> selectedAppForOptions = null
             showBrowserUploadDialog -> showBrowserUploadDialog = false
             showDeleteWallpaperDialog -> showDeleteWallpaperDialog = false
+            showDynamicWallpapersDialog -> showDynamicWallpapersDialog = false
             showBackgroundDialog -> showBackgroundDialog = false
             showNotificationAccessGuide -> onDismissNotificationAccessGuide()
             showHiddenAppsDialog -> showHiddenAppsDialog = false
@@ -251,6 +262,7 @@ fun LauncherScreen(
         WallpaperBackground(
             selection = backgroundSelection,
             forcePauseVideo = forcePauseVideo,
+            dynamicWallpaperFile = dynamicWallpaperFile,
         )
 
         // Layer 1: Minimalist Top Bar (Network, Bluetooth, Settings + Update pill when available)
@@ -392,6 +404,7 @@ fun LauncherScreen(
     if (showSettingsDialog) {
         LauncherSettingsDialog(
             backgroundSelection = backgroundSelection,
+            dynamicWallpaperState = dynamicWallpaperState,
             monochromeDockEnabled = monochromeDockEnabled,
             allAppsCount = drawerApps.size,
             hiddenAppsCount = hiddenApps.size,
@@ -399,6 +412,7 @@ fun LauncherScreen(
             updateState = updateState,
             onOpenAllApps = { showAllAppsDrawer = true },
             onOpenBackgroundPicker = { showBackgroundDialog = true },
+            onOpenDynamicWallpapers = { showDynamicWallpapersDialog = true },
             onToggleMonochromeDock = onToggleMonochromeDock,
             onOpenHiddenApps = { showHiddenAppsDialog = true },
             onOpenNotificationAccess = onOpenNotificationAccess,
@@ -418,6 +432,17 @@ fun LauncherScreen(
             onTryOpenSystemScreen = onOpenNotificationAccess,
             onRecheck = onRecheckMediaHistory,
             onDismiss = onDismissNotificationAccessGuide,
+        )
+    }
+
+    // Dynamic Wallpapers (12 months + sunrise/sunset + live weather) modal
+    if (showDynamicWallpapersDialog) {
+        DynamicWallpapersDialog(
+            state = dynamicWallpaperState,
+            onToggleEnabled = onToggleDynamicWallpapers,
+            onSaveCity = onSaveDynamicCity,
+            onRefreshNow = onRefreshDynamicWallpapers,
+            onDismiss = { showDynamicWallpapersDialog = false },
         )
     }
 

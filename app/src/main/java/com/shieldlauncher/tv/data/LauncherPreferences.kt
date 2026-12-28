@@ -21,6 +21,71 @@ class LauncherPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_MONOCHROME_DOCK, enabled).apply()
     }
 
+    // --- Dynamic Wallpapers (12 months + sunrise/sunset + live Open-Meteo weather) ---
+
+    fun isDynamicWallpapersEnabled(): Boolean {
+        return prefs.getBoolean(KEY_DYNAMIC_WALLPAPERS_ENABLED, false)
+    }
+
+    fun setDynamicWallpapersEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_WALLPAPERS_ENABLED, enabled).apply()
+    }
+
+    fun getDynamicCityName(): String {
+        return prefs.getString(KEY_DYNAMIC_CITY_NAME, LauncherDefaults.WEATHER_CITY_NAME)
+            ?.takeIf { it.isNotBlank() }
+            ?: LauncherDefaults.WEATHER_CITY_NAME
+    }
+
+    fun getDynamicLatitude(): Double {
+        return java.lang.Double.longBitsToDouble(
+            prefs.getLong(
+                KEY_DYNAMIC_LATITUDE_BITS,
+                java.lang.Double.doubleToRawLongBits(LauncherDefaults.WEATHER_LATITUDE),
+            ),
+        )
+    }
+
+    fun getDynamicLongitude(): Double {
+        return java.lang.Double.longBitsToDouble(
+            prefs.getLong(
+                KEY_DYNAMIC_LONGITUDE_BITS,
+                java.lang.Double.doubleToRawLongBits(LauncherDefaults.WEATHER_LONGITUDE),
+            ),
+        )
+    }
+
+    fun saveDynamicCity(displayName: String, latitude: Double, longitude: Double) {
+        prefs.edit()
+            .putString(KEY_DYNAMIC_CITY_NAME, displayName)
+            .putLong(KEY_DYNAMIC_LATITUDE_BITS, java.lang.Double.doubleToRawLongBits(latitude))
+            .putLong(KEY_DYNAMIC_LONGITUDE_BITS, java.lang.Double.doubleToRawLongBits(longitude))
+            // Clear cached weather so the new city fetches fresh weather immediately
+            .remove(KEY_DYNAMIC_WEATHER_FETCHED_AT)
+            .apply()
+    }
+
+    fun getCachedDynamicWeather(): DynamicWeatherSnapshot? {
+        val fetchedAt = prefs.getLong(KEY_DYNAMIC_WEATHER_FETCHED_AT, 0L)
+        if (fetchedAt <= 0L) return null
+        val code = prefs.getInt(KEY_DYNAMIC_WEATHER_CODE, -1)
+        if (code < 0) return null
+        val isDay = prefs.getBoolean(KEY_DYNAMIC_WEATHER_IS_DAY, true)
+        return DynamicWeatherSnapshot(
+            weatherCode = code,
+            isDay = isDay,
+            fetchedAtMs = fetchedAt,
+        )
+    }
+
+    fun saveCachedDynamicWeather(snapshot: DynamicWeatherSnapshot) {
+        prefs.edit()
+            .putInt(KEY_DYNAMIC_WEATHER_CODE, snapshot.weatherCode)
+            .putBoolean(KEY_DYNAMIC_WEATHER_IS_DAY, snapshot.isDay)
+            .putLong(KEY_DYNAMIC_WEATHER_FETCHED_AT, snapshot.fetchedAtMs)
+            .apply()
+    }
+
     fun getBackgroundSelection(): BackgroundSelection {
         val rawMode = prefs.getString(KEY_BACKGROUND_MODE, BackgroundMode.DEFAULT_VIDEO.name)
         val mode = when (rawMode) {
@@ -183,6 +248,13 @@ class LauncherPreferences(context: Context) {
         private const val KEY_WALLPAPER_UPLOADED = "wallpaper_uploaded_file"
         private const val KEY_WALLPAPER_URI = "wallpaper_uri"
         private const val KEY_MONOCHROME_DOCK = "monochrome_dock"
+        private const val KEY_DYNAMIC_WALLPAPERS_ENABLED = "dynamic_wallpapers_enabled"
+        private const val KEY_DYNAMIC_CITY_NAME = "dynamic_city_name"
+        private const val KEY_DYNAMIC_LATITUDE_BITS = "dynamic_latitude_bits"
+        private const val KEY_DYNAMIC_LONGITUDE_BITS = "dynamic_longitude_bits"
+        private const val KEY_DYNAMIC_WEATHER_CODE = "dynamic_weather_code"
+        private const val KEY_DYNAMIC_WEATHER_IS_DAY = "dynamic_weather_is_day"
+        private const val KEY_DYNAMIC_WEATHER_FETCHED_AT = "dynamic_weather_fetched_at"
         private const val SEPARATOR = "|"
     }
 }
