@@ -60,16 +60,16 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 /**
- * On-demand unified "Tęsti žiūrėjimą" overlay showing the most recent recorded items across
- * ALL apps (sorted by most recent, with an app badge on each card).
- * Revealed ONLY when the user explicitly presses DOWN from the stationary bottom dock,
+ * On-demand per-app "Tęsti žiūrėjimą" overlay showing ONLY the currently focused dock app's
+ * recorded history (up to 6 most recent items).
+ * Revealed ONLY when the user explicitly presses DOWN on a dock app with recorded history,
  * and hidden immediately on UP or Back.
  */
 @Composable
 fun WatchHistoryStrip(
     visible: Boolean,
+    appLabel: String,
     items: List<MediaHistoryItem>,
-    appLabelForPackage: (String) -> String,
     firstItemFocusRequester: FocusRequester,
     onDismiss: () -> Unit,
     onItemClick: (MediaHistoryItem) -> Unit,
@@ -123,7 +123,7 @@ fun WatchHistoryStrip(
                             .background(ShieldColors.FocusOrange),
                     )
                     Text(
-                        text = "Tęsti žiūrėjimą",
+                        text = if (appLabel.isNotBlank()) "Tęsti žiūrėjimą · $appLabel" else "Tęsti žiūrėjimą",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.2.sp,
@@ -160,7 +160,6 @@ fun WatchHistoryStrip(
 
                     WatchHistoryPosterCard(
                         item = item,
-                        appName = appLabelForPackage(item.packageName),
                         focusModifier = focusMod,
                         onDpadUp = {
                             onDismiss()
@@ -177,7 +176,6 @@ fun WatchHistoryStrip(
 @Composable
 private fun WatchHistoryPosterCard(
     item: MediaHistoryItem,
-    appName: String,
     focusModifier: Modifier,
     onDpadUp: () -> Boolean,
     onClick: () -> Unit,
@@ -257,43 +255,20 @@ private fun WatchHistoryPosterCard(
             )
         }
 
-        // Top & bottom contrast scrim
+        // Bottom contrast scrim
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0x66050609),
-                            0.35f to Color.Transparent,
-                            0.55f to Color(0x30000000),
+                            0.0f to Color.Transparent,
+                            0.48f to Color(0x28000000),
                             1.0f to Color(0xE0050609),
                         ),
                     ),
                 ),
         )
-
-        // Small app badge pill in top-left corner
-        if (appName.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 7.dp, top = 6.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xB80A0C12))
-                    .border(0.75.dp, Color(0x38FFFFFF), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = appName,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ShieldColors.AmberBright,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
 
         // Bottom title + optional subtitle
         Column(

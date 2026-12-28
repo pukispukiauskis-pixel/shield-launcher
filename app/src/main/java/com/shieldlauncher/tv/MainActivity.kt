@@ -1,5 +1,6 @@
 package com.shieldlauncher.tv
 
+import android.app.SearchManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -38,6 +39,7 @@ import com.shieldlauncher.tv.media.MediaHistoryListenerService
 import com.shieldlauncher.tv.media.MediaHistoryLogic
 import com.shieldlauncher.tv.media.MediaHistoryStatus
 import com.shieldlauncher.tv.media.MediaHistoryStore
+import com.shieldlauncher.tv.media.MediaLaunchPlan
 import com.shieldlauncher.tv.ui.LauncherScreen
 import com.shieldlauncher.tv.ui.ReorderSession
 import com.shieldlauncher.tv.ui.theme.ShieldLauncherTheme
@@ -506,20 +508,44 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchMediaHistoryItem(item: MediaHistoryItem) {
-        // 1. Best-effort deep link via captured mediaUri or YouTube/SmartTube video ID
-        val deepLinkUri = MediaHistoryLogic.resolveDeepLinkUri(item)
-        if (deepLinkUri != null) {
-            val deepIntent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUri)).apply {
-                setPackage(item.packageName)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        when (val plan = MediaHistoryLogic.resolveLaunchPlan(item)) {
+            is MediaLaunchPlan.DeepLink -> {
+                val deepIntent = Intent(Intent.ACTION_VIEW, Uri.parse(plan.uri)).apply {
+                    setPackage(item.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                forcePauseVideo = true
+                if (runCatching { startActivity(deepIntent) }.isSuccess) return
+                forcePauseVideo = false
             }
-            forcePauseVideo = true
-            val launched = runCatching { startActivity(deepIntent) }.isSuccess
-            if (launched) return
-            forcePauseVideo = false
+
+            is MediaLaunchPlan.YouTubeTitleSearch -> {
+                // a) Try YouTube search results URL targeted to SmartTube / YouTube
+                val encodedQuery = Uri.encode(plan.query)
+                val searchViewIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://www.youtube.com/results?search_query=$encodedQuery"),
+                ).apply {
+                    setPackage(item.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                forcePauseVideo = true
+                if (runCatching { startActivity(searchViewIntent) }.isSuccess) return
+
+                // b) Fallback to ACTION_SEARCH with SearchManager.QUERY
+                val actionSearchIntent = Intent(Intent.ACTION_SEARCH).apply {
+                    setPackage(item.packageName)
+                    putExtra(SearchManager.QUERY, plan.query)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (runCatching { startActivity(actionSearchIntent) }.isSuccess) return
+                forcePauseVideo = false
+            }
+
+            MediaLaunchPlan.AppMainLaunch -> Unit
         }
 
-        // 2. Clean fallback to the app's main Leanback / launch intent
+        // c) Clean fallback to the app's main Leanback / launch intent
         val normPkg = MediaHistoryLogic.normalizePackage(item.packageName)
         val app = allInstalledApps.firstOrNull {
             MediaHistoryLogic.normalizePackage(it.packageName) == normPkg

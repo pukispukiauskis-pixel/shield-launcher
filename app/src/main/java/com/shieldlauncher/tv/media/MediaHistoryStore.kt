@@ -12,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import java.util.Locale
 
 data class MediaHistoryItem(
@@ -49,10 +50,15 @@ object MediaHistoryBus {
     }
 }
 
+sealed interface MediaLaunchPlan {
+    data class DeepLink(val uri: String) : MediaLaunchPlan
+    data class YouTubeTitleSearch(val query: String, val searchUrl: String) : MediaLaunchPlan
+    data object AppMainLaunch : MediaLaunchPlan
+}
+
 object MediaHistoryLogic {
 
     const val MAX_ITEMS_PER_APP: Int = 6
-    const val MAX_UNIFIED_ITEMS: Int = 18
 
     private val YOUTUBE_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
 
@@ -71,11 +77,19 @@ object MediaHistoryLogic {
             norm.contains("tizentube")
     }
 
+    fun isYouTubeSearchFallbackPackage(packageName: String?): Boolean {
+        val norm = normalizePackage(packageName) ?: return false
+        return norm.contains("smarttube") ||
+            norm.contains("teamsmart") ||
+            norm.contains("liskovsoft") ||
+            norm.contains("youtube")
+    }
+
     /**
      * Best-effort deep-link URI resolution for a recorded [MediaHistoryItem]:
      * 1. Explicit `mediaUri` if captured from MediaMetadata.
      * 2. YouTube watch URL if `mediaId` is a valid 11-char YouTube video ID on a YouTube/SmartTube package.
-     * 3. Otherwise null (caller falls back to the app's main Leanback/launch intent).
+     * 3. Otherwise null.
      */
     fun resolveDeepLinkUri(item: MediaHistoryItem): String? {
         val explicitUri = item.mediaUri?.trim()?.takeIf { it.contains(":") && it.length > 4 }
@@ -88,16 +102,42 @@ object MediaHistoryLogic {
         return null
     }
 
-    fun buildUnifiedRecentList(
+    /**
+     * Resolves the launch strategy for a history item:
+     * 1. Direct deep link (`mediaUri` or 11-char YouTube `mediaId`).
+     * 2. Title-search fallback for SmartTube / YouTube packages when no URI/ID was captured.
+     * 3. Standard app main Leanback/launch intent.
+     */
+    fun resolveLaunchPlan(item: MediaHistoryItem): MediaLaunchPlan {
+        val deepLink = resolveDeepLinkUri(item)
+        if (deepLink != null) {
+            return MediaLaunchPlan.DeepLink(deepLink)
+        }
+        val cleanTitle = item.title.trim()
+        if (cleanTitle.isNotEmpty() && isYouTubeSearchFallbackPackage(item.packageName)) {
+            val encoded = URLEncoder.encode(cleanTitle, "UTF-8").replace("+", "%20")
+            return MediaLaunchPlan.YouTubeTitleSearch(
+                query = cleanTitle,
+                searchUrl = "https://www.youtube.com/results?search_query=$encoded",
+            )
+        }
+        return MediaLaunchPlan.AppMainLaunch
+    }
+
+    /**
+     * Returns ONLY the recorded history items belonging to [packageName],
+     * sorted most-recent first and capped at [maxPerApp] (default 6).
+     */
+    fun historyForPackage(
         byPackage: Map<String, List<MediaHistoryItem>>,
-        maxTotal: Int = MAX_UNIFIED_ITEMS,
+        packageName: String?,
+        maxPerApp: Int = MAX_ITEMS_PER_APP,
     ): List<MediaHistoryItem> {
-        return byPackage.values
-            .asSequence()
-            .flatten()
+        val norm = normalizePackage(packageName) ?: return emptyList()
+        return byPackage[norm]
+            .orEmpty()
             .sortedByDescending { it.timestampMs }
-            .take(maxTotal)
-            .toList()
+            .take(maxPerApp)
     }
 
     fun buildItemId(packageName: String, title: String): String {

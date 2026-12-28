@@ -119,18 +119,55 @@ class MediaHistoryStoreTest {
     }
 
     @Test
-    fun buildUnifiedRecentList_mergesAndSortsDescendingAcrossApps() {
+    fun historyForPackage_filtersStrictlyPerAppSortsDescendingAndCapsAtSix() {
+        val smartTubeItems = (1..8).map { i ->
+            MediaHistoryItem("st_$i", "org.smarttube.stable", "Video $i", null, null, null, i * 1000L)
+        }
         val map = mapOf(
-            "com.google.android.youtube.tv" to listOf(
-                MediaHistoryItem("a", "com.google.android.youtube.tv", "Older YT", null, null, null, 1000L),
-                MediaHistoryItem("b", "com.google.android.youtube.tv", "Newest YT", null, null, null, 5000L),
-            ),
+            "org.smarttube.stable" to smartTubeItems,
             "org.xbmc.kodi" to listOf(
-                MediaHistoryItem("c", "org.xbmc.kodi", "Mid Kodi", null, null, null, 3000L),
+                MediaHistoryItem("kodi_1", "org.xbmc.kodi", "Kodi Movie", null, null, null, 99_000L),
             ),
         )
-        val unified = MediaHistoryLogic.buildUnifiedRecentList(map)
-        assertEquals(listOf("Newest YT", "Mid Kodi", "Older YT"), unified.map { it.title })
+
+        val filtered = MediaHistoryLogic.historyForPackage(map, "ORG.SMARTTUBE.STABLE")
+        assertEquals(6, filtered.size)
+        assertEquals(listOf("Video 8", "Video 7", "Video 6", "Video 5", "Video 4", "Video 3"), filtered.map { it.title })
+
+        val empty = MediaHistoryLogic.historyForPackage(map, "com.netflix.ninja")
+        assertTrue(empty.isEmpty())
+    }
+
+    @Test
+    fun resolveLaunchPlan_prioritizesDeepLinkThenSmartTubeTitleSearchThenMainLaunch() {
+        val withMediaId = MediaHistoryItem(
+            id = "1",
+            packageName = "org.smarttube.stable",
+            title = "4K Nature",
+            subtitle = null,
+            thumbPath = null,
+            artUri = null,
+            timestampMs = 100L,
+            mediaId = "dQw4w9WgXcQ",
+            mediaUri = null,
+        )
+        assertEquals(
+            MediaLaunchPlan.DeepLink("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            MediaHistoryLogic.resolveLaunchPlan(withMediaId),
+        )
+
+        val smartTubeNoId = withMediaId.copy(mediaId = null, title = "Lietuva 4K HDR")
+        val searchPlan = MediaHistoryLogic.resolveLaunchPlan(smartTubeNoId)
+        assertEquals(
+            MediaLaunchPlan.YouTubeTitleSearch(
+                query = "Lietuva 4K HDR",
+                searchUrl = "https://www.youtube.com/results?search_query=Lietuva%204K%20HDR",
+            ),
+            searchPlan,
+        )
+
+        val kodiNoId = smartTubeNoId.copy(packageName = "org.xbmc.kodi")
+        assertEquals(MediaLaunchPlan.AppMainLaunch, MediaHistoryLogic.resolveLaunchPlan(kodiNoId))
     }
 
     @Test

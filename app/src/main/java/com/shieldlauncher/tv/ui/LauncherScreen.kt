@@ -121,7 +121,8 @@ fun LauncherScreen(
 
     var focusedDockApp by remember { mutableStateOf<AppInfo?>(null) }
     var lastFocusedDockApp by remember { mutableStateOf<AppInfo?>(null) }
-    var showWatchHistoryOverlay by remember { mutableStateOf(false) }
+    var historyOverlayApp by remember { mutableStateOf<AppInfo?>(null) }
+    val showWatchHistoryOverlay = historyOverlayApp != null
 
     var showAllAppsDrawer by remember { mutableStateOf(false) }
     var selectedAppForOptions by remember { mutableStateOf<Pair<AppInfo, Boolean>?>(null) }
@@ -165,29 +166,18 @@ fun LauncherScreen(
         label = "oledClockAlpha",
     )
 
-    val activeDockTarget: AppInfo? = focusedDockApp ?: lastFocusedDockApp ?: dockApps.firstOrNull()
+    val activeDockTarget: AppInfo? = historyOverlayApp ?: focusedDockApp ?: lastFocusedDockApp ?: dockApps.firstOrNull()
     val activeDockFocusRequester: FocusRequester? = activeDockTarget?.let { dockRequesterFor(it.packageName) }
 
-    // Unified Watch History across all apps, sorted by most recent (on-demand only!)
-    val unifiedHistoryItems: List<MediaHistoryItem> = remember(mediaHistoryByPackage) {
-        MediaHistoryLogic.buildUnifiedRecentList(mediaHistoryByPackage)
-    }
-
-    val appLabelsByPackage: Map<String, String> = remember(drawerApps, hiddenApps) {
-        buildMap {
-            for (app in drawerApps) {
-                MediaHistoryLogic.normalizePackage(app.packageName)?.let { put(it, app.label) }
-            }
-            for (app in hiddenApps) {
-                MediaHistoryLogic.normalizePackage(app.packageName)?.let { put(it, app.label) }
-            }
-        }
+    // Per-app Watch History for the active overlay app ONLY (up to 6 most recent items, on-demand only!)
+    val activeOverlayHistoryItems: List<MediaHistoryItem> = remember(historyOverlayApp?.packageName, mediaHistoryByPackage) {
+        MediaHistoryLogic.historyForPackage(mediaHistoryByPackage, historyOverlayApp?.packageName)
     }
 
     // Auto-close history overlay if history was cleared
-    LaunchedEffect(unifiedHistoryItems.isEmpty()) {
-        if (unifiedHistoryItems.isEmpty() && showWatchHistoryOverlay) {
-            showWatchHistoryOverlay = false
+    LaunchedEffect(activeOverlayHistoryItems.isEmpty(), showWatchHistoryOverlay) {
+        if (showWatchHistoryOverlay && activeOverlayHistoryItems.isEmpty()) {
+            historyOverlayApp = null
         }
     }
 
@@ -242,8 +232,9 @@ fun LauncherScreen(
             }
 
             showWatchHistoryOverlay -> {
-                showWatchHistoryOverlay = false
-                focusDockTile()
+                val returnTarget = historyOverlayApp
+                historyOverlayApp = null
+                focusDockTile(returnTarget)
             }
 
             else -> {
@@ -271,7 +262,7 @@ fun LauncherScreen(
             downFocusRequester = activeDockFocusRequester,
             onTopBarFocused = {
                 focusedDockApp = null
-                showWatchHistoryOverlay = false
+                historyOverlayApp = null
             },
             onUpdateBadgeClick = onInstallUpdate,
             onBluetoothClick = onOpenBluetoothSettings,
@@ -298,8 +289,15 @@ fun LauncherScreen(
                 }
             },
             onDpadDownFromDock = {
-                if (unifiedHistoryItems.isNotEmpty() && reorderSession == null) {
-                    showWatchHistoryOverlay = true
+                val targetApp = focusedDockApp ?: lastFocusedDockApp
+                if (targetApp != null && reorderSession == null) {
+                    val itemsForApp = MediaHistoryLogic.historyForPackage(
+                        mediaHistoryByPackage,
+                        targetApp.packageName,
+                    )
+                    if (itemsForApp.isNotEmpty()) {
+                        historyOverlayApp = targetApp
+                    }
                 }
             },
             onLaunchApp = onLaunchApp,
@@ -313,22 +311,19 @@ fun LauncherScreen(
                 .padding(start = 44.dp, end = 44.dp, bottom = 22.dp),
         )
 
-        // Layer 3: On-Demand Unified Watch History Overlay (shown ONLY when DOWN pressed on dock)
+        // Layer 3: On-Demand Per-App Watch History Overlay (shown ONLY when DOWN pressed on a dock app with history)
         WatchHistoryStrip(
             visible = showWatchHistoryOverlay && !showAllAppsDrawer && !isAmbientMode,
-            items = unifiedHistoryItems,
-            appLabelForPackage = { pkg ->
-                val norm = MediaHistoryLogic.normalizePackage(pkg)
-                (norm?.let { appLabelsByPackage[it] })
-                    ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-            },
+            appLabel = historyOverlayApp?.label.orEmpty(),
+            items = activeOverlayHistoryItems,
             firstItemFocusRequester = historyFirstFocusRequester,
             onDismiss = {
-                showWatchHistoryOverlay = false
-                focusDockTile()
+                val returnTarget = historyOverlayApp
+                historyOverlayApp = null
+                focusDockTile(returnTarget)
             },
             onItemClick = { item ->
-                showWatchHistoryOverlay = false
+                historyOverlayApp = null
                 onLaunchMediaHistoryItem(item)
             },
             modifier = Modifier
