@@ -1,6 +1,7 @@
 package com.shieldlauncher.tv.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -210,29 +211,7 @@ fun TopBar(
                 onFocused = onTopBarFocused,
                 onClick = onUpdateBadgeClick,
             )
-            BluetoothIconButton(
-                status = bluetoothStatus,
-                focusModifier = downModifier,
-                onFocused = onTopBarFocused,
-                onClick = onBluetoothClick,
-            )
-            // Subtle non-focusable status indicators right next to the network icon
-            // (hidden by default; appear ONLY when BT audio is connected or remote battery < 20%)
-            AnimatedVisibility(
-                visible = deviceIndicators.bluetoothAudioConnected,
-                enter = fadeIn(tween(220)),
-                exit = fadeOut(tween(180)),
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 2.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    HeadphonesStatusIcon(
-                        tint = ShieldColors.TextSecondary,
-                        size = 18.dp,
-                    )
-                }
-            }
+            // Subtle non-focusable remote low-battery alert (< 20% only)
             AnimatedVisibility(
                 visible = deviceIndicators.remoteBatteryLow,
                 enter = fadeIn(tween(220)),
@@ -248,6 +227,15 @@ fun TopBar(
                     )
                 }
             }
+            BluetoothIconButton(
+                status = bluetoothStatus,
+                isAudioConnected = deviceIndicators.bluetoothAudioConnected,
+                audioBatteryPercent = deviceIndicators.connectedAudioBatteryPercent,
+                textShadow = textShadow,
+                focusModifier = downModifier,
+                onFocused = onTopBarFocused,
+                onClick = onBluetoothClick,
+            )
             NetworkIconButton(
                 status = networkStatus,
                 focusModifier = downModifier,
@@ -355,44 +343,84 @@ private fun UpdatePill(
 @Composable
 private fun BluetoothIconButton(
     status: BluetoothStatus,
+    isAudioConnected: Boolean,
+    audioBatteryPercent: Int?,
+    textShadow: Shadow,
     focusModifier: Modifier,
     onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val statusDotColor: Color? = when (status) {
-        BluetoothStatus.AUDIO_CONNECTED -> Color(0xFF38BDF8) // Crisp electric blue for Bluetooth audio
-        BluetoothStatus.CONNECTED -> ShieldColors.OnlineGreen // Subtle green for connected BT accessory
-        BluetoothStatus.ON_IDLE, BluetoothStatus.OFF -> null
+    val showAudioIcon = isAudioConnected || status == BluetoothStatus.AUDIO_CONNECTED
+    val statusDotColor: Color? = when {
+        showAudioIcon -> Color(0xFF38BDF8)
+        status == BluetoothStatus.CONNECTED -> ShieldColors.OnlineGreen
+        else -> null
     }
 
-    FrostedCircularIconButton(
-        focusModifier = focusModifier,
-        onFocused = onFocused,
-        onClick = onClick,
-    ) { isFocused ->
-        Box(contentAlignment = Alignment.Center) {
-            BluetoothStatusIcon(
-                tint = when {
-                    isFocused -> ShieldColors.TextPrimary
-                    status == BluetoothStatus.AUDIO_CONNECTED -> Color(0xFFBAE6FD)
-                    status == BluetoothStatus.OFF -> ShieldColors.TextMuted
-                    else -> ShieldColors.TextSecondary
-                },
-                size = 18.dp,
-            )
-            if (statusDotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 3.dp, y = 3.dp)
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xE60B0D12))
-                        .padding(1.dp)
-                        .clip(CircleShape)
-                        .background(statusDotColor),
-                )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        FrostedCircularIconButton(
+            focusModifier = focusModifier,
+            onFocused = onFocused,
+            onClick = onClick,
+        ) { isFocused ->
+            Box(contentAlignment = Alignment.Center) {
+                Crossfade(
+                    targetState = showAudioIcon,
+                    animationSpec = tween(220),
+                    label = "btHeadphonesCrossfade",
+                ) { audioConnected ->
+                    if (audioConnected) {
+                        HeadphonesStatusIcon(
+                            tint = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
+                            size = 18.dp,
+                        )
+                    } else {
+                        BluetoothStatusIcon(
+                            tint = when {
+                                isFocused -> ShieldColors.TextPrimary
+                                status == BluetoothStatus.OFF -> ShieldColors.TextMuted
+                                else -> ShieldColors.TextSecondary
+                            },
+                            size = 18.dp,
+                        )
+                    }
+                }
+                if (statusDotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 3.dp, y = 3.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xE60B0D12))
+                            .padding(1.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor),
+                    )
+                }
             }
+        }
+
+        AnimatedVisibility(
+            visible = showAudioIcon && audioBatteryPercent != null,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(180)),
+        ) {
+            val pct = audioBatteryPercent ?: return@AnimatedVisibility
+            Text(
+                text = "$pct%",
+                style = TextStyle(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                    color = ShieldColors.TextSecondary,
+                    shadow = textShadow,
+                ),
+                maxLines = 1,
+            )
         }
     }
 }

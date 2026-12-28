@@ -4,6 +4,7 @@ import java.util.Locale
 
 data class TopBarDeviceIndicators(
     val bluetoothAudioConnected: Boolean = false,
+    val connectedAudioBatteryPercent: Int? = null,
     val remoteBatteryLow: Boolean = false,
 )
 
@@ -15,10 +16,20 @@ data class PeripheralBatterySnapshot(
     val batteryPercent: Int,
 )
 
+data class AudioDeviceBatterySnapshot(
+    val id: String,
+    val name: String?,
+    val isAudioVideoClass: Boolean,
+    val matchesActiveAudioOutput: Boolean,
+    val isConnected: Boolean,
+    val batteryPercent: Int,
+)
+
 /**
  * Pure, unit-testable filtering and threshold logic for minimalist Top Bar status indicators:
  * 1. Connected Bluetooth audio output devices (A2DP, BLE headset/speaker, hearing aid).
- * 2. Connected Bluetooth remote/peripheral battery strictly in 1..19%.
+ * 2. Connected Bluetooth headphones/audio device battery percentage (valid 1..100, else null).
+ * 3. Connected Bluetooth remote/peripheral low-battery alert strictly in 1..19%.
  */
 object DeviceStatusLogic {
 
@@ -40,6 +51,23 @@ object DeviceStatusLogic {
 
     fun hasBluetoothAudioOutput(outputDeviceTypes: Collection<Int>): Boolean {
         return outputDeviceTypes.any(::isBluetoothAudioOutputType)
+    }
+
+    fun sanitizeBatteryPercent(batteryPercent: Int): Int? {
+        return batteryPercent.takeIf { it in 1..100 }
+    }
+
+    fun resolveConnectedAudioBatteryPercent(
+        devices: Collection<AudioDeviceBatterySnapshot>,
+    ): Int? {
+        val candidates = devices.filter { device ->
+            device.isConnected &&
+                (device.matchesActiveAudioOutput || device.isAudioVideoClass) &&
+                sanitizeBatteryPercent(device.batteryPercent) != null
+        }
+        val preferred = candidates.firstOrNull { it.matchesActiveAudioOutput }
+            ?: candidates.firstOrNull()
+        return preferred?.let { sanitizeBatteryPercent(it.batteryPercent) }
     }
 
     fun isRemoteOrPeripheral(name: String?, isPeripheralClass: Boolean): Boolean {

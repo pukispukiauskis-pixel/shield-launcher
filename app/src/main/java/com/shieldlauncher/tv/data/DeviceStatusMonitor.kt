@@ -1,6 +1,7 @@
 package com.shieldlauncher.tv.data
 
 import android.Manifest
+import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
@@ -21,12 +22,14 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Reactive, zero-polling monitor for minimalist Top Bar status indicators:
  * 1. Bluetooth audio/headphones via [AudioManager.registerAudioDeviceCallback].
- * 2. Connected Bluetooth remote/peripheral low battery (< 20%) via broadcast receiver,
+ * 2. Real-time connected Bluetooth headphones battery percentage (`1..100` or `null`).
+ * 3. Connected Bluetooth remote/peripheral low battery (< 20%) via broadcast receiver,
  *    safe reflective bonded-device queries, and API 31+ InputDevice.batteryState fallback.
  *
  * Collect inside `repeatOnLifecycle(Lifecycle.State.STARTED)` so all callbacks and receivers
@@ -48,14 +51,28 @@ class DeviceStatusMonitor(
         val aclConnectedAddresses = ConcurrentHashMap.newKeySet<String>()
 
         fun emitCurrent() {
-            val indicators = TopBarDeviceIndicators(
-                bluetoothAudioConnected = readBluetoothAudioConnected(),
-                remoteBatteryLow = readRemoteBatteryLow(
+            val activeAudioOutputs = readActiveBluetoothAudioOutputs()
+            val isAudioConnected = activeAudioOutputs.isNotEmpty()
+            val audioBatteryPercent = if (isAudioConnected) {
+                readConnectedAudioBatteryPercent(
+                    activeAudioOutputs = activeAudioOutputs,
                     broadcastBatteryLevels = broadcastBatteryLevels,
                     aclConnectedAddresses = aclConnectedAddresses,
+                )
+            } else {
+                null
+            }
+            val remoteLow = readRemoteBatteryLow(
+                broadcastBatteryLevels = broadcastBatteryLevels,
+                aclConnectedAddresses = aclConnectedAddresses,
+            )
+            trySend(
+                TopBarDeviceIndicators(
+                    bluetoothAudioConnected = isAudioConnected,
+                    connectedAudioBatteryPercent = audioBatteryPercent,
+                    remoteBatteryLow = remoteLow,
                 ),
             )
-            trySend(indicators)
         }
 
         // Initial snapshot
@@ -76,7 +93,7 @@ class DeviceStatusMonitor(
             audioManager != null
         }.getOrDefault(false)
 
-        // 2. Reactive BroadcastReceiver for Bluetooth battery & ACL connection state
+        // 2. Reactive BroadcastReceiver for Bluetooth battery, ACL, and A2DP connection state
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent == null) return
@@ -108,6 +125,21 @@ class DeviceStatusMonitor(
                         }
                     }
 
+                    BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
+                        val state = intent.getIntExtra(
+                            BluetoothA2dp.EXTRA_STATE,
+                            BluetoothA2dp.STATE_DISCONNECTED,
+                        )
+                        if (address != null) {
+                            if (state == BluetoothA2dp.STATE_CONNECTED) {
+                                aclConnectedAddresses.add(address)
+                            } else if (state == BluetoothA2dp.STATE_DISCONNECTED) {
+                                aclConnectedAddresses.remove(address)
+                                broadcastBatteryLevels.remove(address)
+                            }
+                        }
+                    }
+
                     BluetoothAdapter.ACTION_STATE_CHANGED -> {
                         val state = intent.getIntExtra(
                             BluetoothAdapter.EXTRA_STATE,
@@ -129,6 +161,7 @@ class DeviceStatusMonitor(
             addAction(ACTION_BATTERY_LEVEL_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
         }
 
@@ -151,11 +184,73 @@ class DeviceStatusMonitor(
         }
     }.distinctUntilChanged()
 
-    private fun readBluetoothAudioConnected(): Boolean {
+    private data class ActiveAudioOutput(
+        val address: String?,
+        val productName: String?,
+    )
+
+    private fun readActiveBluetoothAudioOutputs(): List<ActiveAudioOutput> {
         return runCatching {
-            val outputs = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
-            DeviceStatusLogic.hasBluetoothAudioOutput(outputs.map { it.type })
-        }.getOrDefault(false)
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                ?.filter { DeviceStatusLogic.isBluetoothAudioOutputType(it.type) }
+                ?.map { info ->
+                    ActiveAudioOutput(
+                        address = runCatching { info.address }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+                        productName = runCatching { info.productName?.toString() }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+                    )
+                }
+                .orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun readConnectedAudioBatteryPercent(
+        activeAudioOutputs: List<ActiveAudioOutput>,
+        broadcastBatteryLevels: Map<String, Int>,
+        aclConnectedAddresses: Set<String>,
+    ): Int? {
+        val adapter = bluetoothAdapter ?: return null
+        if (!hasBluetoothConnectPermission()) return null
+        val isEnabled = runCatching { adapter.isEnabled }.getOrDefault(false)
+        if (!isEnabled) return null
+
+        val activeAddresses = activeAudioOutputs.mapNotNullTo(HashSet()) { it.address?.lowercase(Locale.ROOT) }
+        val activeNames = activeAudioOutputs.mapNotNullTo(HashSet()) { it.productName?.lowercase(Locale.ROOT) }
+
+        val snapshots = ArrayList<AudioDeviceBatterySnapshot>()
+        val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+        for (device in bonded) {
+            val address = runCatching { device.address }.getOrNull() ?: continue
+            val name = runCatching { device.name }.getOrNull()
+            val isAudioVideoClass = runCatching {
+                device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO
+            }.getOrDefault(false)
+
+            val matchesActiveOutput = address.lowercase(Locale.ROOT) in activeAddresses ||
+                (name != null && name.trim().lowercase(Locale.ROOT) in activeNames)
+
+            val connected = isDeviceConnectedReflective(device) ||
+                (address in aclConnectedAddresses) ||
+                matchesActiveOutput
+
+            val reflectedLevel = getBatteryLevelReflective(device)
+            val effectiveLevel = when {
+                reflectedLevel in 1..100 -> reflectedLevel
+                else -> broadcastBatteryLevels[address] ?: BATTERY_LEVEL_UNKNOWN
+            }
+
+            snapshots.add(
+                AudioDeviceBatterySnapshot(
+                    id = address,
+                    name = name,
+                    isAudioVideoClass = isAudioVideoClass,
+                    matchesActiveAudioOutput = matchesActiveOutput,
+                    isConnected = connected,
+                    batteryPercent = effectiveLevel,
+                ),
+            )
+        }
+
+        return DeviceStatusLogic.resolveConnectedAudioBatteryPercent(snapshots)
     }
 
     private fun readRemoteBatteryLow(

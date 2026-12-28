@@ -1,6 +1,8 @@
 package com.shieldlauncher.tv.data
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +21,68 @@ class DeviceStatusLogicTest {
         assertFalse(DeviceStatusLogic.isBluetoothAudioOutputType(11)) // TYPE_USB_DEVICE
         assertFalse(DeviceStatusLogic.hasBluetoothAudioOutput(listOf(2, 9, 11)))
         assertTrue(DeviceStatusLogic.hasBluetoothAudioOutput(listOf(9, DeviceStatusLogic.TYPE_BLUETOOTH_A2DP)))
+    }
+
+    @Test
+    fun sanitizeBatteryPercent_acceptsOneToHundredAndRejectsInvalid() {
+        assertNull(DeviceStatusLogic.sanitizeBatteryPercent(-1))
+        assertNull(DeviceStatusLogic.sanitizeBatteryPercent(0))
+        assertEquals(1, DeviceStatusLogic.sanitizeBatteryPercent(1))
+        assertEquals(85, DeviceStatusLogic.sanitizeBatteryPercent(85))
+        assertEquals(100, DeviceStatusLogic.sanitizeBatteryPercent(100))
+        assertNull(DeviceStatusLogic.sanitizeBatteryPercent(101))
+    }
+
+    @Test
+    fun resolveConnectedAudioBatteryPercent_prefersActiveAudioAndIgnoresDisconnectedOrUnknown() {
+        val disconnectedHeadphones = AudioDeviceBatterySnapshot(
+            id = "AA:BB:CC:00:00:01",
+            name = "Sony WH-1000XM5",
+            isAudioVideoClass = true,
+            matchesActiveAudioOutput = false,
+            isConnected = false,
+            batteryPercent = 85,
+        )
+        assertNull(DeviceStatusLogic.resolveConnectedAudioBatteryPercent(listOf(disconnectedHeadphones)))
+
+        val unknownBatteryHeadphones = disconnectedHeadphones.copy(
+            isConnected = true,
+            matchesActiveAudioOutput = true,
+            batteryPercent = -1,
+        )
+        assertNull(DeviceStatusLogic.resolveConnectedAudioBatteryPercent(listOf(unknownBatteryHeadphones)))
+
+        val connectedAudioOther = AudioDeviceBatterySnapshot(
+            id = "AA:BB:CC:00:00:02",
+            name = "Soundbar",
+            isAudioVideoClass = true,
+            matchesActiveAudioOutput = false,
+            isConnected = true,
+            batteryPercent = 40,
+        )
+        val activeHeadphones = AudioDeviceBatterySnapshot(
+            id = "AA:BB:CC:00:00:03",
+            name = "AirPods Max",
+            isAudioVideoClass = true,
+            matchesActiveAudioOutput = true,
+            isConnected = true,
+            batteryPercent = 82,
+        )
+        assertEquals(
+            82,
+            DeviceStatusLogic.resolveConnectedAudioBatteryPercent(listOf(connectedAudioOther, activeHeadphones)),
+        )
+
+        // Connected non-audio device (e.g., Shield Remote) must not be reported as headphones battery
+        val connectedRemote = AudioDeviceBatterySnapshot(
+            id = "AA:BB:CC:00:00:04",
+            name = "SHIELD Remote",
+            isAudioVideoClass = false,
+            matchesActiveAudioOutput = false,
+            isConnected = true,
+            batteryPercent = 15,
+        )
+        assertNull(DeviceStatusLogic.resolveConnectedAudioBatteryPercent(listOf(connectedRemote)))
     }
 
     @Test

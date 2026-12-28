@@ -1,6 +1,7 @@
 package com.shieldlauncher.tv
 
 import android.app.SearchManager
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -680,14 +681,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openBluetoothSettings() {
+        // 1. Direct Android TV "Remotes & Accessories" screen
+        val accessoriesIntent = Intent().apply {
+            component = ComponentName(
+                "com.android.tv.settings",
+                "com.android.tv.settings.accessories.AccessoriesActivity",
+            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { startActivity(accessoriesIntent) }.isSuccess) return
+
+        // 2. Fallback to standard Bluetooth settings
         val btIntent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching {
-            startActivity(btIntent)
-        }.onFailure {
-            openSystemSettings()
-        }
+        if (runCatching { startActivity(btIntent) }.isSuccess) return
+
+        // 3. Final fallback to Android TV system settings
+        openSystemSettings()
     }
 
     private fun openNetworkSettings() {
