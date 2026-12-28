@@ -80,6 +80,7 @@ fun TopBar(
     downFocusRequester: FocusRequester?,
     onTopBarFocused: () -> Unit,
     onUpdateBadgeClick: (ReleaseInfo) -> Unit,
+    onUsbClick: () -> Unit,
     onBluetoothClick: () -> Unit,
     onNetworkClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -227,6 +228,18 @@ fun TopBar(
                     )
                 }
             }
+            // Dynamic focusable USB storage button (hidden when no removable drive is mounted)
+            AnimatedVisibility(
+                visible = deviceIndicators.isUsbStorageConnected,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(180)),
+            ) {
+                UsbStorageIconButton(
+                    focusModifier = downModifier,
+                    onFocused = onTopBarFocused,
+                    onClick = onUsbClick,
+                )
+            }
             BluetoothIconButton(
                 status = bluetoothStatus,
                 isAudioConnected = deviceIndicators.bluetoothAudioConnected,
@@ -336,6 +349,24 @@ private fun UpdatePill(
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = ShieldColors.AmberBright,
+        )
+    }
+}
+
+@Composable
+private fun UsbStorageIconButton(
+    focusModifier: Modifier,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    FrostedCircularIconButton(
+        focusModifier = focusModifier,
+        onFocused = onFocused,
+        onClick = onClick,
+    ) { isFocused ->
+        UsbStorageIcon(
+            tint = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
+            size = 18.dp,
         )
     }
 }

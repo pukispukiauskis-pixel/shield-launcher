@@ -12,16 +12,21 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.input.InputManager
+import android.hardware.usb.UsbManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.storage.StorageManager
 import android.view.InputDevice
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -45,10 +50,13 @@ class DeviceStatusMonitor(
         (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private val inputManager =
         appContext.getSystemService(Context.INPUT_SERVICE) as? InputManager
+    private val storageManager =
+        appContext.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
 
     fun observeIndicators(): Flow<TopBarDeviceIndicators> = callbackFlow {
         val broadcastBatteryLevels = ConcurrentHashMap<String, Int>()
         val aclConnectedAddresses = ConcurrentHashMap.newKeySet<String>()
+        var delayedUsbRecheckJob: Job? = null
 
         fun emitCurrent() {
             val activeAudioOutputs = readActiveBluetoothAudioOutputs()
@@ -66,11 +74,13 @@ class DeviceStatusMonitor(
                 broadcastBatteryLevels = broadcastBatteryLevels,
                 aclConnectedAddresses = aclConnectedAddresses,
             )
+            val usbStorageConnected = readUsbStorageConnected()
             trySend(
                 TopBarDeviceIndicators(
                     bluetoothAudioConnected = isAudioConnected,
                     connectedAudioBatteryPercent = audioBatteryPercent,
                     remoteBatteryLow = remoteLow,
+                    isUsbStorageConnected = usbStorageConnected,
                 ),
             )
         }
@@ -165,7 +175,60 @@ class DeviceStatusMonitor(
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
         }
 
-        val receiverRegistered = runCatching {
+        val receiverRegistered = registerSafeReceiver(receiver, filter)
+
+        // 3. Reactive BroadcastReceiver for removable media mount/unmount events (requires file:// scheme)
+        val mediaReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                emitCurrent()
+            }
+        }
+        val mediaFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_MOUNTED)
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_EJECT)
+            addAction(Intent.ACTION_MEDIA_REMOVED)
+            addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+            addDataScheme("file")
+        }
+        val mediaReceiverRegistered = registerSafeReceiver(mediaReceiver, mediaFilter)
+
+        // 4. Reactive BroadcastReceiver for USB attach/detach (with a single delayed re-check for mount completion)
+        val usbReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                emitCurrent()
+                delayedUsbRecheckJob?.cancel()
+                delayedUsbRecheckJob = launch {
+                    delay(1_500L)
+                    emitCurrent()
+                }
+            }
+        }
+        val usbFilter = IntentFilter().apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+        }
+        val usbReceiverRegistered = registerSafeReceiver(usbReceiver, usbFilter)
+
+        awaitClose {
+            delayedUsbRecheckJob?.cancel()
+            if (audioCallbackRegistered) {
+                runCatching { audioManager?.unregisterAudioDeviceCallback(audioCallback) }
+            }
+            if (receiverRegistered) {
+                runCatching { appContext.unregisterReceiver(receiver) }
+            }
+            if (mediaReceiverRegistered) {
+                runCatching { appContext.unregisterReceiver(mediaReceiver) }
+            }
+            if (usbReceiverRegistered) {
+                runCatching { appContext.unregisterReceiver(usbReceiver) }
+            }
+        }
+    }.distinctUntilChanged()
+
+    private fun registerSafeReceiver(receiver: BroadcastReceiver, filter: IntentFilter): Boolean {
+        return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
             } else {
@@ -173,16 +236,20 @@ class DeviceStatusMonitor(
                 appContext.registerReceiver(receiver, filter)
             }
         }.isSuccess
+    }
 
-        awaitClose {
-            if (audioCallbackRegistered) {
-                runCatching { audioManager?.unregisterAudioDeviceCallback(audioCallback) }
+    private fun readUsbStorageConnected(): Boolean {
+        return runCatching {
+            val volumes = storageManager?.storageVolumes.orEmpty().map { volume ->
+                StorageVolumeSnapshot(
+                    isPrimary = volume.isPrimary,
+                    isRemovable = volume.isRemovable,
+                    state = volume.state,
+                )
             }
-            if (receiverRegistered) {
-                runCatching { appContext.unregisterReceiver(receiver) }
-            }
-        }
-    }.distinctUntilChanged()
+            DeviceStatusLogic.hasMountedRemovableStorage(volumes)
+        }.getOrDefault(false)
+    }
 
     private data class ActiveAudioOutput(
         val address: String?,

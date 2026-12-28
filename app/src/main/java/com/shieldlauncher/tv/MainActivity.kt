@@ -222,6 +222,7 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     onPickBackgroundFromStorage = ::launchBackgroundPicker,
+                    onOpenUsbFileManager = ::openUsbFileManager,
                     onOpenBluetoothSettings = ::openBluetoothSettings,
                     onOpenNetworkSettings = ::openNetworkSettings,
                     onOpenSystemSettings = ::openSystemSettings,
@@ -678,6 +679,45 @@ class MainActivity : ComponentActivity() {
                 Toast.LENGTH_LONG,
             ).show()
         }
+    }
+
+    private fun openUsbFileManager() {
+        // 1. Try known installed Android TV file managers first
+        val knownFileManagers = listOf(
+            "com.lonelycatgames.Xplore",
+            "nextapp.fx",
+            "pl.solidexplorer2",
+            "com.mixplorer",
+            "dev.dworks.apps.anexplorer",
+            "com.alphainventor.filemanager",
+        )
+        for (pkg in knownFileManagers) {
+            val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+                ?: packageManager.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                forcePauseVideo = true
+                if (runCatching { startActivity(intent) }.isSuccess) return
+                forcePauseVideo = false
+            }
+        }
+
+        // 2. Fallback to Android document tree / internal storage settings
+        val docTreeIntent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val canResolveDocTree = runCatching {
+            docTreeIntent.resolveActivity(packageManager) != null
+        }.getOrDefault(false)
+        if (canResolveDocTree && runCatching { startActivity(docTreeIntent) }.isSuccess) return
+
+        val storageIntent = Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { startActivity(storageIntent) }.isSuccess) return
+
+        // 3. Final fallback to Android TV system settings
+        openSystemSettings()
     }
 
     private fun openBluetoothSettings() {

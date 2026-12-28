@@ -147,4 +147,33 @@ class DeviceStatusLogicTest {
         )
         assertTrue(DeviceStatusLogic.hasLowRemoteBattery(listOf(connectedLowRemoteByName)))
     }
+
+    @Test
+    fun hasMountedRemovableStorage_detectsOnlyMountedRemovableExternalVolumes() {
+        val internalPrimary = StorageVolumeSnapshot(
+            isPrimary = true,
+            isRemovable = false,
+            state = "mounted",
+        )
+        val unmountedUsb = StorageVolumeSnapshot(
+            isPrimary = false,
+            isRemovable = true,
+            state = "unmounted",
+        )
+        val ejectedUsb = StorageVolumeSnapshot(
+            isPrimary = false,
+            isRemovable = true,
+            state = "ejected",
+        )
+        val mountedUsb = StorageVolumeSnapshot(
+            isPrimary = false,
+            isRemovable = true,
+            state = "mounted",
+        )
+
+        assertFalse(DeviceStatusLogic.hasMountedRemovableStorage(emptyList()))
+        assertFalse(DeviceStatusLogic.hasMountedRemovableStorage(listOf(internalPrimary)))
+        assertFalse(DeviceStatusLogic.hasMountedRemovableStorage(listOf(internalPrimary, unmountedUsb, ejectedUsb)))
+        assertTrue(DeviceStatusLogic.hasMountedRemovableStorage(listOf(internalPrimary, mountedUsb)))
+    }
 }

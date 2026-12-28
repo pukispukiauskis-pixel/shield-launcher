@@ -6,6 +6,13 @@ data class TopBarDeviceIndicators(
     val bluetoothAudioConnected: Boolean = false,
     val connectedAudioBatteryPercent: Int? = null,
     val remoteBatteryLow: Boolean = false,
+    val isUsbStorageConnected: Boolean = false,
+)
+
+data class StorageVolumeSnapshot(
+    val isPrimary: Boolean,
+    val isRemovable: Boolean,
+    val state: String?,
 )
 
 data class PeripheralBatterySnapshot(
@@ -41,6 +48,15 @@ object DeviceStatusLogic {
 
     const val LOW_BATTERY_MIN_PERCENT: Int = 1
     const val LOW_BATTERY_MAX_PERCENT: Int = 19
+    const val MEDIA_STATE_MOUNTED: String = "mounted"
+
+    fun hasMountedRemovableStorage(volumes: Collection<StorageVolumeSnapshot>): Boolean {
+        return volumes.any { volume ->
+            volume.isRemovable &&
+                !volume.isPrimary &&
+                volume.state.equals(MEDIA_STATE_MOUNTED, ignoreCase = true)
+        }
+    }
 
     fun isBluetoothAudioOutputType(deviceType: Int): Boolean {
         return deviceType == TYPE_BLUETOOTH_A2DP ||

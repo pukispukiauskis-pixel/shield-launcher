@@ -342,3 +342,67 @@ fun LowBatteryStatusIcon(
         )
     }
 }
+
+@Composable
+fun UsbStorageIcon(
+    tint: Color,
+    size: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.105f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Central vertical USB stem
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.18f),
+            end = Offset(w * 0.50f, h * 0.78f),
+            strokeWidth = sw,
+            cap = StrokeCap.Round,
+        )
+        // Top arrowhead
+        val arrow = Path().apply {
+            moveTo(w * 0.38f, h * 0.28f)
+            lineTo(w * 0.50f, h * 0.14f)
+            lineTo(w * 0.62f, h * 0.28f)
+        }
+        drawPath(path = arrow, color = tint, style = stroke)
+
+        // Bottom base node
+        drawCircle(
+            color = tint,
+            radius = w * 0.10f,
+            center = Offset(w * 0.50f, h * 0.82f),
+        )
+
+        // Left branch to circle node
+        val leftBranch = Path().apply {
+            moveTo(w * 0.50f, h * 0.64f)
+            lineTo(w * 0.24f, h * 0.50f)
+            lineTo(w * 0.24f, h * 0.38f)
+        }
+        drawPath(path = leftBranch, color = tint, style = stroke)
+        drawCircle(
+            color = tint,
+            radius = w * 0.075f,
+            center = Offset(w * 0.24f, h * 0.34f),
+        )
+
+        // Right branch to square node
+        val rightBranch = Path().apply {
+            moveTo(w * 0.50f, h * 0.56f)
+            lineTo(w * 0.76f, h * 0.44f)
+            lineTo(w * 0.76f, h * 0.34f)
+        }
+        drawPath(path = rightBranch, color = tint, style = stroke)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.69f, h * 0.24f),
+            size = Size(w * 0.14f, h * 0.14f),
+            cornerRadius = CornerRadius(w * 0.03f, w * 0.03f),
+        )
+    }
+}

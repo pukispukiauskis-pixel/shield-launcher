@@ -95,6 +95,7 @@ fun LauncherScreen(
     onWallpapersChanged: () -> Unit,
     onSelectPureBlack: () -> Unit,
     onPickBackgroundFromStorage: () -> Unit,
+    onOpenUsbFileManager: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onOpenNetworkSettings: () -> Unit,
     onOpenSystemSettings: () -> Unit,
@@ -268,6 +269,7 @@ fun LauncherScreen(
                 historyOverlayApp = null
             },
             onUpdateBadgeClick = onInstallUpdate,
+            onUsbClick = onOpenUsbFileManager,
             onBluetoothClick = onOpenBluetoothSettings,
             onNetworkClick = onOpenNetworkSettings,
             onSettingsClick = { showSettingsDialog = true },
