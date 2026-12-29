@@ -406,3 +406,66 @@ fun UsbStorageIcon(
         )
     }
 }
+
+@Composable
+fun SoundToggleIcon(
+    isMuted: Boolean,
+    tint: Color,
+    size: Dp = 18.dp,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val sw = w * 0.105f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Minimalist speaker cone
+        val speaker = Path().apply {
+            moveTo(w * 0.14f, h * 0.38f)
+            lineTo(w * 0.32f, h * 0.38f)
+            lineTo(w * 0.52f, h * 0.20f)
+            lineTo(w * 0.52f, h * 0.80f)
+            lineTo(w * 0.32f, h * 0.62f)
+            lineTo(w * 0.14f, h * 0.62f)
+            close()
+        }
+        drawPath(path = speaker, color = tint, style = stroke)
+
+        if (isMuted) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.66f, h * 0.38f),
+                end = Offset(w * 0.88f, h * 0.62f),
+                strokeWidth = sw,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.88f, h * 0.38f),
+                end = Offset(w * 0.66f, h * 0.62f),
+                strokeWidth = sw,
+                cap = StrokeCap.Round,
+            )
+        } else {
+            drawArc(
+                color = tint,
+                startAngle = -45f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(w * 0.44f, h * 0.32f),
+                size = Size(w * 0.28f, h * 0.36f),
+                style = stroke,
+            )
+            drawArc(
+                color = tint,
+                startAngle = -50f,
+                sweepAngle = 100f,
+                useCenter = false,
+                topLeft = Offset(w * 0.44f, h * 0.18f),
+                size = Size(w * 0.44f, h * 0.64f),
+                style = stroke,
+            )
+        }
+    }
+}

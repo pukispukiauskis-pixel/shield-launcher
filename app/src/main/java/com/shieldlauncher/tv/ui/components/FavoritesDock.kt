@@ -43,6 +43,7 @@ fun FavoritesDock(
     dockApps: List<AppInfo>,
     focusedDockApp: AppInfo?,
     monochromeDockEnabled: Boolean,
+    canFocus: Boolean,
     reorderingPackage: String?,
     reorderingLabel: String?,
     topBarFocusRequester: FocusRequester,
@@ -59,7 +60,9 @@ fun FavoritesDock(
     val dockShape = RoundedCornerShape(22.dp)
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusProperties { this.canFocus = canFocus },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Reorder mode hint OR subtle focused app label
@@ -176,6 +179,7 @@ fun FavoritesDock(
                                 focusModifier = Modifier
                                     .focusRequester(focusRequesterFor(app.packageName))
                                     .focusProperties {
+                                        this.canFocus = canFocus
                                         up = topBarFocusRequester
                                     },
                             )

@@ -16,6 +16,29 @@ data class DynamicFolderScanResult(
     val detectedFileCount: Int get() = supportedFileNames.size
 }
 
+/**
+ * Immutable file snapshot that includes [lastModified] and [sizeBytes] so same-path overwrites
+ * (e.g., replacing `01_night.mp4` over SMB) invalidate Compose/ExoPlayer deduplication keys.
+ */
+data class ExternalWallpaperRef(
+    val file: File,
+    val lastModified: Long,
+    val sizeBytes: Long,
+) {
+    val fingerprint: String
+        get() = "${file.absolutePath}|$lastModified|$sizeBytes"
+
+    companion object {
+        fun fromFile(file: File): ExternalWallpaperRef {
+            return ExternalWallpaperRef(
+                file = file,
+                lastModified = file.lastModified(),
+                sizeBytes = file.length(),
+            )
+        }
+    }
+}
+
 object DynamicWallpaperStorage {
 
     const val FOLDER_NAME: String = "ShieldWallpapers"

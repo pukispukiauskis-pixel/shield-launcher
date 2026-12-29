@@ -2,10 +2,12 @@ package com.shieldlauncher.tv.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class DynamicWallpaperLogicTest {
 
@@ -186,5 +188,21 @@ class DynamicWallpaperLogicTest {
             "12 • Vakaras • Sniegas",
             DynamicWallpaperLogic.formatStateSummary(12, DayPeriod.NIGHT, DynamicWeatherTag.SNOW),
         )
+    }
+
+    @Test
+    fun externalWallpaperRef_detectsSamePathOverwritesViaTimestampAndSize() {
+        val path = File("/storage/emulated/0/Download/ShieldWallpapers/01_night.mp4")
+        val original = ExternalWallpaperRef(file = path, lastModified = 1000L, sizeBytes = 5_000_000L)
+        val unchanged = ExternalWallpaperRef(file = path, lastModified = 1000L, sizeBytes = 5_000_000L)
+        val overwrittenTime = ExternalWallpaperRef(file = path, lastModified = 2000L, sizeBytes = 5_000_000L)
+        val overwrittenSize = ExternalWallpaperRef(file = path, lastModified = 1000L, sizeBytes = 6_000_000L)
+
+        assertEquals(original, unchanged)
+        assertEquals(original.fingerprint, unchanged.fingerprint)
+        assertNotEquals(original, overwrittenTime)
+        assertNotEquals(original.fingerprint, overwrittenTime.fingerprint)
+        assertNotEquals(original, overwrittenSize)
+        assertNotEquals(original.fingerprint, overwrittenSize.fingerprint)
     }
 }

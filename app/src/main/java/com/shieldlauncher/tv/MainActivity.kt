@@ -31,6 +31,7 @@ import com.shieldlauncher.tv.data.DeviceStatusMonitor
 import com.shieldlauncher.tv.data.DynamicWallpaperLogic
 import com.shieldlauncher.tv.data.DynamicWallpaperStorage
 import com.shieldlauncher.tv.data.DynamicWallpaperUiState
+import com.shieldlauncher.tv.data.ExternalWallpaperRef
 import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
 import com.shieldlauncher.tv.data.NetworkMonitor
@@ -52,11 +53,11 @@ import com.shieldlauncher.tv.ui.ReorderSession
 import com.shieldlauncher.tv.ui.theme.ShieldLauncherTheme
 import com.shieldlauncher.tv.update.UpdateManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.Calendar
 
 class MainActivity : ComponentActivity() {
@@ -80,17 +81,21 @@ class MainActivity : ComponentActivity() {
     private var bundledWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var uploadedWallpapers by mutableStateOf<List<WallpaperEntry>>(emptyList())
     private var backgroundSelection by mutableStateOf(BackgroundSelection(BackgroundMode.DEFAULT_VIDEO))
-    private var dynamicWallpaperFile by mutableStateOf<File?>(null)
+    private var dynamicWallpaperRef by mutableStateOf<ExternalWallpaperRef?>(null)
     private var dynamicWallpaperState by mutableStateOf(DynamicWallpaperUiState())
+    private var dynamicRefreshJob: Job? = null
     private var monochromeDockEnabled by mutableStateOf(LauncherDefaults.DEFAULT_MONOCHROME_DOCK)
+    private var isBackgroundVideoMuted by mutableStateOf(LauncherDefaults.DEFAULT_BACKGROUND_VIDEO_MUTED)
     private var forcePauseVideo by mutableStateOf(false)
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
     private var networkStatus by mutableStateOf(NetworkStatus.CONNECTED)
     private var bluetoothStatus by mutableStateOf(BluetoothStatus.ON_IDLE)
     private var deviceIndicators by mutableStateOf(TopBarDeviceIndicators())
 
-    // OLED Auto-Hide / Ambient Mode inactivity tracking
+    // OLED Auto-Hide / Ambient Mode inactivity tracking & lifecycle focus signals
     private var lastInteractionTick by mutableLongStateOf(0L)
+    private var resumeTick by mutableLongStateOf(0L)
+    private var homePressTick by mutableLongStateOf(0L)
     private var isAmbientMode by mutableStateOf(false)
     private var swallowedWakeKeyCode: Int? = null
 
@@ -141,6 +146,7 @@ class MainActivity : ComponentActivity() {
         deviceStatusMonitor = DeviceStatusMonitor(applicationContext)
 
         monochromeDockEnabled = preferences.isMonochromeDockEnabled()
+        isBackgroundVideoMuted = preferences.isBackgroundVideoMuted()
         dynamicWallpaperState = DynamicWallpaperUiState(
             enabled = preferences.isDynamicWallpapersEnabled(),
             cityName = preferences.getDynamicCityName(),
@@ -168,8 +174,6 @@ class MainActivity : ComponentActivity() {
             savedBackground.copy(assetFileName = resolvedAsset)
         }
 
-        refreshApps()
-        refreshMediaHistory()
         observeMediaHistoryUpdates()
         observeInstalledApps()
         observeNetwork()
@@ -189,11 +193,12 @@ class MainActivity : ComponentActivity() {
             ShieldLauncherTheme {
                 LauncherScreen(
                     backgroundSelection = backgroundSelection,
-                    dynamicWallpaperFile = dynamicWallpaperFile,
+                    dynamicWallpaperRef = dynamicWallpaperRef,
                     dynamicWallpaperState = dynamicWallpaperState,
                     bundledWallpapers = bundledWallpapers,
                     uploadedWallpapers = uploadedWallpapers,
                     monochromeDockEnabled = monochromeDockEnabled,
+                    isBackgroundVideoMuted = isBackgroundVideoMuted,
                     forcePauseVideo = forcePauseVideo,
                     weather = weatherInfo,
                     networkStatus = networkStatus,
@@ -208,6 +213,8 @@ class MainActivity : ComponentActivity() {
                     updateState = updateState,
                     reorderSession = reorderSession,
                     lastInteractionTick = lastInteractionTick,
+                    resumeTick = resumeTick,
+                    homePressTick = homePressTick,
                     isAmbientMode = isAmbientMode,
                     onAmbientModeChanged = { ambient -> isAmbientMode = ambient },
                     onStartReorder = ::startReorderMode,
@@ -224,6 +231,7 @@ class MainActivity : ComponentActivity() {
                     onUninstallApp = ::uninstallApp,
                     onOpenAppInfo = ::openAppInfo,
                     onToggleMonochromeDock = ::toggleMonochromeDock,
+                    onToggleBackgroundVideoMute = ::toggleBackgroundVideoMute,
                     onSelectBundledWallpaper = { fileName ->
                         selectBackground(
                             backgroundSelection.copy(
@@ -280,9 +288,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recordUserActivity()
+        isAmbientMode = false
+        showNotificationAccessGuide = false
+        cancelReorderMode()
+        homePressTick += 1L
+    }
+
     override fun onResume() {
         super.onResume()
         forcePauseVideo = false
+        resumeTick += 1L
         recordUserActivity()
         refreshUploadedWallpapers()
         updateManager.resumePendingInstallIfPermitted()
@@ -385,12 +404,14 @@ class MainActivity : ComponentActivity() {
 
     private fun observeMediaHistoryUpdates() {
         lifecycleScope.launch {
-            MediaHistoryBus.revision.collect {
-                val (items, status) = withContext(Dispatchers.IO) {
-                    mediaHistoryStore.loadAllByPackage() to mediaHistoryStore.buildStatus()
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                MediaHistoryBus.revision.collect {
+                    val (items, status) = withContext(Dispatchers.IO) {
+                        mediaHistoryStore.loadAllByPackage() to mediaHistoryStore.buildStatus()
+                    }
+                    mediaHistoryByPackage = items
+                    mediaHistoryStatus = status
                 }
-                mediaHistoryByPackage = items
-                mediaHistoryStatus = status
             }
         }
     }
@@ -429,6 +450,12 @@ class MainActivity : ComponentActivity() {
         preferences.setMonochromeDockEnabled(next)
     }
 
+    private fun toggleBackgroundVideoMute() {
+        val next = !isBackgroundVideoMuted
+        isBackgroundVideoMuted = next
+        preferences.setBackgroundVideoMuted(next)
+    }
+
     private fun recomputeAppLists() {
         dockApps = preferences.resolveDockApps(allInstalledApps)
         drawerApps = preferences.resolveVisibleDrawerApps(allInstalledApps)
@@ -437,20 +464,25 @@ class MainActivity : ComponentActivity() {
 
     private fun observeInstalledApps() {
         lifecycleScope.launch {
-            appsRepository.observePackageChanges().collect {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
                 refreshApps()
-                refreshMediaHistory()
+                appsRepository.observePackageChanges().collect {
+                    refreshApps()
+                    refreshMediaHistory()
+                }
             }
         }
     }
 
     private fun observeNetwork() {
         lifecycleScope.launch {
-            networkMonitor.observeStatus().collect { status ->
-                val wasOffline = networkStatus == NetworkStatus.OFFLINE
-                networkStatus = status
-                if (wasOffline && status != NetworkStatus.OFFLINE) {
-                    weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                networkMonitor.observeStatus().collect { status ->
+                    val wasOffline = networkStatus == NetworkStatus.OFFLINE
+                    networkStatus = status
+                    if (wasOffline && status != NetworkStatus.OFFLINE) {
+                        weatherRepository.fetchCurrentWeather()?.let { weatherInfo = it }
+                    }
                 }
             }
         }
@@ -458,8 +490,10 @@ class MainActivity : ComponentActivity() {
 
     private fun observeBluetooth() {
         lifecycleScope.launch {
-            bluetoothMonitor.observeStatus().collect { status ->
-                bluetoothStatus = status
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                bluetoothMonitor.observeStatus().collect { status ->
+                    bluetoothStatus = status
+                }
             }
         }
     }
@@ -507,7 +541,7 @@ class MainActivity : ComponentActivity() {
         dynamicWallpaperState = dynamicWallpaperState.copy(enabled = nextEnabled)
 
         if (!nextEnabled) {
-            dynamicWallpaperFile = null
+            dynamicWallpaperRef = null
             refreshDynamicWallpapersAndWeather(
                 forceWeatherFetch = false,
                 requestPermissionIfMissing = false,
@@ -585,7 +619,9 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        lifecycleScope.launch {
+        // Cancel any in-flight refresh to prevent concurrent Open-Meteo races and out-of-order state writes
+        dynamicRefreshJob?.cancel()
+        dynamicRefreshJob = lifecycleScope.launch {
             if (forceWeatherFetch) {
                 dynamicWallpaperState = dynamicWallpaperState.copy(isRefreshing = true)
             }
@@ -634,17 +670,18 @@ class MainActivity : ComponentActivity() {
                 null
             }
 
-            val resolvedFile = if (enabled && matchedFileName != null) {
+            val resolvedRef = if (enabled && matchedFileName != null) {
                 withContext(Dispatchers.IO) {
                     DynamicWallpaperStorage.resolveExistingFile(matchedFileName)
+                        ?.let(ExternalWallpaperRef::fromFile)
                 }
             } else {
                 null
             }
 
-            // Deduplicate state update: never reload ExoPlayer/image if resolved path did not change
-            if (resolvedFile?.absolutePath != dynamicWallpaperFile?.absolutePath) {
-                dynamicWallpaperFile = resolvedFile
+            // Deduplicate state update using path + lastModified + sizeBytes (detects SMB same-path overwrites)
+            if (resolvedRef != dynamicWallpaperRef) {
+                dynamicWallpaperRef = resolvedRef
             }
 
             dynamicWallpaperState = dynamicWallpaperState.copy(
@@ -653,7 +690,7 @@ class MainActivity : ComponentActivity() {
                 hasStoragePermission = scanResult.hasPermission,
                 detectedFileCount = scanResult.detectedFileCount,
                 stateSummary = stateSummary,
-                matchedFileName = if (enabled && resolvedFile != null) resolvedFile.name else null,
+                matchedFileName = if (enabled && resolvedRef != null) resolvedRef.file.name else null,
                 isRefreshing = false,
             )
         }

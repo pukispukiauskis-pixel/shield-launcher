@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,13 +75,17 @@ fun TopBar(
     networkStatus: NetworkStatus,
     bluetoothStatus: BluetoothStatus,
     deviceIndicators: TopBarDeviceIndicators,
+    isBackgroundVideoMuted: Boolean,
     updateState: UpdateUiState,
+    isAmbientMode: Boolean,
     clockAlpha: Float,
     controlsAlpha: Float,
+    canFocusControls: Boolean,
     settingsFocusRequester: FocusRequester,
     downFocusRequester: FocusRequester?,
     onTopBarFocused: () -> Unit,
     onUpdateBadgeClick: (ReleaseInfo) -> Unit,
+    onToggleBackgroundVideoMute: () -> Unit,
     onUsbClick: () -> Unit,
     onBluetoothClick: () -> Unit,
     onNetworkClick: () -> Unit,
@@ -88,13 +94,42 @@ fun TopBar(
 ) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
+    // Wake only at exact minute boundaries (no 1-second recomposition churn)
     LaunchedEffect(Unit) {
         while (true) {
             nowMillis = System.currentTimeMillis()
-            val remainder = 1000L - (nowMillis % 1000L)
-            delay(remainder.coerceAtLeast(250L))
+            val msUntilNextMinute = 60_000L - (nowMillis % 60_000L)
+            delay(msUntilNextMinute.coerceAtLeast(1_000L) + 50L)
         }
     }
+
+    // OLED Burn-In Protection: gently pixel-shift the ambient clock by ±5 dp every 25s while in Ambient Mode
+    var pixelShiftStep by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isAmbientMode) {
+        if (!isAmbientMode) {
+            pixelShiftStep = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(25_000L)
+            pixelShiftStep = (pixelShiftStep + 1) % AMBIENT_PIXEL_SHIFT_OFFSETS.size
+        }
+    }
+    val (targetShiftX, targetShiftY) = if (isAmbientMode) {
+        AMBIENT_PIXEL_SHIFT_OFFSETS[pixelShiftStep]
+    } else {
+        0 to 0
+    }
+    val shiftX by animateDpAsState(
+        targetValue = targetShiftX.dp,
+        animationSpec = tween(durationMillis = if (isAmbientMode) 1_800 else 240),
+        label = "oledPixelShiftX",
+    )
+    val shiftY by animateDpAsState(
+        targetValue = targetShiftY.dp,
+        animationSpec = tween(durationMillis = if (isAmbientMode) 1_800 else 240),
+        label = "oledPixelShiftY",
+    )
 
     val minuteBucket = nowMillis / 60_000L
     val timeSnapshot = remember(minuteBucket) {
@@ -107,10 +142,11 @@ fun TopBar(
     }
     val (greeting, formattedClock, formattedDate) = timeSnapshot
 
-    val downModifier = if (downFocusRequester != null) {
-        Modifier.focusProperties { down = downFocusRequester }
-    } else {
-        Modifier
+    val controlFocusModifier = Modifier.focusProperties {
+        canFocus = canFocusControls
+        if (downFocusRequester != null) {
+            down = downFocusRequester
+        }
     }
 
     val textShadow = remember {
@@ -126,8 +162,12 @@ fun TopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top,
     ) {
-        // TOP-LEFT: Clean single-layer 3-line stack (subtly dimmed in OLED Ambient Mode)
-        Column(modifier = Modifier.alpha(clockAlpha)) {
+        // TOP-LEFT: Clean single-layer 3-line stack (dimmed + subtly pixel-shifted in OLED Ambient Mode)
+        Column(
+            modifier = Modifier
+                .offset(x = shiftX, y = shiftY)
+                .alpha(clockAlpha),
+        ) {
             Text(
                 text = greeting,
                 style = TextStyle(
@@ -202,13 +242,14 @@ fun TopBar(
         Row(
             modifier = Modifier
                 .padding(top = 4.dp)
-                .alpha(controlsAlpha),
+                .alpha(controlsAlpha)
+                .focusProperties { canFocus = canFocusControls },
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UpdatePill(
                 state = updateState,
-                focusModifier = downModifier,
+                focusModifier = controlFocusModifier,
                 onFocused = onTopBarFocused,
                 onClick = onUpdateBadgeClick,
             )
@@ -235,30 +276,36 @@ fun TopBar(
                 exit = fadeOut(tween(180)),
             ) {
                 UsbStorageIconButton(
-                    focusModifier = downModifier,
+                    focusModifier = controlFocusModifier,
                     onFocused = onTopBarFocused,
                     onClick = onUsbClick,
                 )
             }
+            SoundMuteIconButton(
+                isMuted = isBackgroundVideoMuted,
+                focusModifier = controlFocusModifier,
+                onFocused = onTopBarFocused,
+                onClick = onToggleBackgroundVideoMute,
+            )
             BluetoothIconButton(
                 status = bluetoothStatus,
                 isAudioConnected = deviceIndicators.bluetoothAudioConnected,
                 audioBatteryPercent = deviceIndicators.connectedAudioBatteryPercent,
                 textShadow = textShadow,
-                focusModifier = downModifier,
+                focusModifier = controlFocusModifier,
                 onFocused = onTopBarFocused,
                 onClick = onBluetoothClick,
             )
             NetworkIconButton(
                 status = networkStatus,
-                focusModifier = downModifier,
+                focusModifier = controlFocusModifier,
                 onFocused = onTopBarFocused,
                 onClick = onNetworkClick,
             )
             SettingsIconButton(
                 focusModifier = Modifier
                     .focusRequester(settingsFocusRequester)
-                    .then(downModifier),
+                    .then(controlFocusModifier),
                 onFocused = onTopBarFocused,
                 onClick = onSettingsClick,
             )
@@ -350,6 +397,36 @@ private fun UpdatePill(
             fontWeight = FontWeight.SemiBold,
             color = ShieldColors.AmberBright,
         )
+    }
+}
+
+@Composable
+private fun SoundMuteIconButton(
+    isMuted: Boolean,
+    focusModifier: Modifier,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+) {
+    FrostedCircularIconButton(
+        focusModifier = focusModifier,
+        onFocused = onFocused,
+        onClick = onClick,
+    ) { isFocused ->
+        Crossfade(
+            targetState = isMuted,
+            animationSpec = tween(180),
+            label = "bgSoundMuteCrossfade",
+        ) { muted ->
+            SoundToggleIcon(
+                isMuted = muted,
+                tint = when {
+                    isFocused -> ShieldColors.TextPrimary
+                    !muted -> ShieldColors.TextPrimary.copy(alpha = 0.88f)
+                    else -> ShieldColors.TextSecondary.copy(alpha = 0.72f)
+                },
+                size = 18.dp,
+            )
+        }
     }
 }
 
@@ -568,3 +645,14 @@ private fun FrostedCircularIconButton(
         content(isFocused)
     }
 }
+
+private val AMBIENT_PIXEL_SHIFT_OFFSETS: List<Pair<Int, Int>> = listOf(
+    0 to 0,
+    5 to 0,
+    5 to 4,
+    0 to 5,
+    -5 to 4,
+    -5 to 0,
+    -4 to -4,
+    4 to -4,
+)

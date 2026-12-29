@@ -22,6 +22,7 @@ import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothStatus
 import com.shieldlauncher.tv.data.DynamicWallpaperUiState
+import com.shieldlauncher.tv.data.ExternalWallpaperRef
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.TopBarDeviceIndicators
 import com.shieldlauncher.tv.data.WallpaperEntry
@@ -46,7 +47,6 @@ import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 
 private const val OLED_AMBIENT_TIMEOUT_MS = 12_000L
 
@@ -59,11 +59,12 @@ data class ReorderSession(
 @Composable
 fun LauncherScreen(
     backgroundSelection: BackgroundSelection,
-    dynamicWallpaperFile: File?,
+    dynamicWallpaperRef: ExternalWallpaperRef?,
     dynamicWallpaperState: DynamicWallpaperUiState,
     bundledWallpapers: List<WallpaperEntry>,
     uploadedWallpapers: List<WallpaperEntry>,
     monochromeDockEnabled: Boolean,
+    isBackgroundVideoMuted: Boolean,
     forcePauseVideo: Boolean,
     weather: WeatherInfo?,
     networkStatus: NetworkStatus,
@@ -78,6 +79,8 @@ fun LauncherScreen(
     updateState: UpdateUiState,
     reorderSession: ReorderSession?,
     lastInteractionTick: Long,
+    resumeTick: Long,
+    homePressTick: Long,
     isAmbientMode: Boolean,
     onAmbientModeChanged: (Boolean) -> Unit,
     onStartReorder: (app: AppInfo, isInDock: Boolean) -> Unit,
@@ -94,6 +97,7 @@ fun LauncherScreen(
     onUninstallApp: (AppInfo) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
     onToggleMonochromeDock: () -> Unit,
+    onToggleBackgroundVideoMute: () -> Unit,
     onSelectBundledWallpaper: (String) -> Unit,
     onSelectUploadedWallpaper: (String) -> Unit,
     onDeleteUploadedWallpaper: (String) -> Unit,
@@ -144,19 +148,22 @@ fun LauncherScreen(
     var showDeleteWallpaperDialog by remember { mutableStateOf(false) }
     var showHiddenAppsDialog by remember { mutableStateOf(false) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
+    var hadModalOpen by remember { mutableStateOf(false) }
+
+    val anyModalOpen = selectedAppForOptions != null ||
+        showSettingsDialog ||
+        showBackgroundDialog ||
+        showDynamicWallpapersDialog ||
+        showBrowserUploadDialog ||
+        showDeleteWallpaperDialog ||
+        showHiddenAppsDialog ||
+        showNotificationAccessGuide
 
     // OLED Auto-Hide / Ambient Mode: trigger after 12s of remote inactivity on main screen
     val canEnterAmbientMode = !showAllAppsDrawer &&
         !showWatchHistoryOverlay &&
         reorderSession == null &&
-        selectedAppForOptions == null &&
-        !showSettingsDialog &&
-        !showBackgroundDialog &&
-        !showDynamicWallpapersDialog &&
-        !showBrowserUploadDialog &&
-        !showDeleteWallpaperDialog &&
-        !showHiddenAppsDialog &&
-        !showNotificationAccessGuide
+        !anyModalOpen
 
     LaunchedEffect(lastInteractionTick, canEnterAmbientMode) {
         if (!canEnterAmbientMode) {
@@ -228,6 +235,58 @@ fun LauncherScreen(
         runCatching { dockRequesterFor(session.packageName).requestFocus() }
     }
 
+    // Restore D-pad focus to the dock whenever any modal dialog is dismissed back to the home screen
+    LaunchedEffect(anyModalOpen, showAllAppsDrawer, showWatchHistoryOverlay) {
+        if (anyModalOpen) {
+            hadModalOpen = true
+        } else if (hadModalOpen) {
+            hadModalOpen = false
+            if (!showAllAppsDrawer && !showWatchHistoryOverlay) {
+                focusDockTile()
+            }
+        }
+    }
+
+    // Restore D-pad focus when returning from another app if focus was lost
+    LaunchedEffect(resumeTick) {
+        if (resumeTick > 1L &&
+            !anyModalOpen &&
+            !showAllAppsDrawer &&
+            !showWatchHistoryOverlay &&
+            !isAmbientMode &&
+            focusedDockApp == null
+        ) {
+            focusDockTile()
+        }
+    }
+
+    // If the currently focused dock app was unpinned/hidden/uninstalled, recover focus cleanly
+    LaunchedEffect(dockApps) {
+        val current = focusedDockApp
+        if (current != null && dockApps.none { it.packageName == current.packageName }) {
+            focusedDockApp = null
+            if (!anyModalOpen && !showAllAppsDrawer && !showWatchHistoryOverlay && !isAmbientMode) {
+                focusDockTile(dockApps.firstOrNull())
+            }
+        }
+    }
+
+    // Pressing the Shield remote's Home button dismisses all open dialogs/overlays and returns to the dock
+    LaunchedEffect(homePressTick) {
+        if (homePressTick > 0L) {
+            selectedAppForOptions = null
+            showSettingsDialog = false
+            showBackgroundDialog = false
+            showDynamicWallpapersDialog = false
+            showBrowserUploadDialog = false
+            showDeleteWallpaperDialog = false
+            showHiddenAppsDialog = false
+            showAllAppsDrawer = false
+            historyOverlayApp = null
+            focusDockTile(dockApps.firstOrNull())
+        }
+    }
+
     BackHandler(enabled = true) {
         when {
             isAmbientMode -> onAmbientModeChanged(false)
@@ -258,22 +317,26 @@ fun LauncherScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Layer 0: Hardware-accelerated 4K OLED video or static wallpaper (permanently muted)
+        // Layer 0: Hardware-accelerated 4K OLED video or static wallpaper
         WallpaperBackground(
             selection = backgroundSelection,
+            isMuted = isBackgroundVideoMuted,
             forcePauseVideo = forcePauseVideo,
-            dynamicWallpaperFile = dynamicWallpaperFile,
+            dynamicWallpaperRef = dynamicWallpaperRef,
         )
 
-        // Layer 1: Minimalist Top Bar (Network, Bluetooth, Settings + Update pill when available)
+        // Layer 1: Minimalist Top Bar (Mute, USB, Bluetooth, Network, Settings + Update pill)
         TopBar(
             weather = weather,
             networkStatus = networkStatus,
             bluetoothStatus = bluetoothStatus,
             deviceIndicators = deviceIndicators,
+            isBackgroundVideoMuted = isBackgroundVideoMuted,
             updateState = updateState,
+            isAmbientMode = isAmbientMode,
             clockAlpha = clockAlpha,
             controlsAlpha = chromeAlpha,
+            canFocusControls = !isAmbientMode && !showAllAppsDrawer && !showWatchHistoryOverlay,
             settingsFocusRequester = settingsFocusRequester,
             downFocusRequester = activeDockFocusRequester,
             onTopBarFocused = {
@@ -281,6 +344,7 @@ fun LauncherScreen(
                 historyOverlayApp = null
             },
             onUpdateBadgeClick = onInstallUpdate,
+            onToggleBackgroundVideoMute = onToggleBackgroundVideoMute,
             onUsbClick = onOpenUsbFileManager,
             onBluetoothClick = onOpenBluetoothSettings,
             onNetworkClick = onOpenNetworkSettings,
@@ -291,10 +355,12 @@ fun LauncherScreen(
         )
 
         // Layer 2: Stationary Bottom Anchor — Monochrome Glass 6-Slot Dock (never shifts upward)
+        val dockHidden = showWatchHistoryOverlay || isAmbientMode || showAllAppsDrawer
         FavoritesDock(
             dockApps = dockApps,
             focusedDockApp = focusedDockApp,
             monochromeDockEnabled = monochromeDockEnabled,
+            canFocus = !dockHidden,
             reorderingPackage = reorderSession?.takeIf { it.isInDock }?.packageName,
             reorderingLabel = reorderSession?.takeIf { it.isInDock }?.label,
             topBarFocusRequester = settingsFocusRequester,
