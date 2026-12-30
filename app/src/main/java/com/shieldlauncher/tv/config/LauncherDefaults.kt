@@ -7,6 +7,7 @@ object LauncherDefaults {
     const val DOCK_SLOTS: Int = 6
     const val DEFAULT_MONOCHROME_DOCK: Boolean = true
     const val DEFAULT_BACKGROUND_VIDEO_MUTED: Boolean = true
+    const val DEFAULT_ADAPTIVE_ACCENT: Boolean = true
 
     const val GITHUB_OWNER: String = BuildConfig.GITHUB_OWNER
     const val GITHUB_REPO: String = BuildConfig.GITHUB_REPO

@@ -33,6 +33,7 @@ import com.shieldlauncher.tv.media.MediaHistoryStatus
 import com.shieldlauncher.tv.ui.components.AllAppsDrawerOverlay
 import com.shieldlauncher.tv.ui.components.AppOptionsDialog
 import com.shieldlauncher.tv.ui.components.BackgroundPickerDialog
+import com.shieldlauncher.tv.ui.components.BluetoothQuickMenuDialog
 import com.shieldlauncher.tv.ui.components.BrowserUploadDialog
 import com.shieldlauncher.tv.ui.components.DeleteUploadedWallpaperDialog
 import com.shieldlauncher.tv.ui.components.DynamicWallpapersDialog
@@ -64,6 +65,8 @@ fun LauncherScreen(
     bundledWallpapers: List<WallpaperEntry>,
     uploadedWallpapers: List<WallpaperEntry>,
     monochromeDockEnabled: Boolean,
+    adaptiveAccentEnabled: Boolean,
+    adaptiveAccentDescription: String,
     isBackgroundVideoMuted: Boolean,
     forcePauseVideo: Boolean,
     weather: WeatherInfo?,
@@ -97,6 +100,7 @@ fun LauncherScreen(
     onUninstallApp: (AppInfo) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
     onToggleMonochromeDock: () -> Unit,
+    onToggleAdaptiveAccent: () -> Unit,
     onToggleBackgroundVideoMute: () -> Unit,
     onSelectBundledWallpaper: (String) -> Unit,
     onSelectUploadedWallpaper: (String) -> Unit,
@@ -140,8 +144,10 @@ fun LauncherScreen(
     val showWatchHistoryOverlay = historyOverlayApp != null
 
     var showAllAppsDrawer by remember { mutableStateOf(false) }
+    var isWeatherForecastExpanded by remember { mutableStateOf(false) }
     var selectedAppForOptions by remember { mutableStateOf<Pair<AppInfo, Boolean>?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showBluetoothQuickMenu by remember { mutableStateOf(false) }
     var showBackgroundDialog by remember { mutableStateOf(false) }
     var showDynamicWallpapersDialog by remember { mutableStateOf(false) }
     var showBrowserUploadDialog by remember { mutableStateOf(false) }
@@ -152,6 +158,7 @@ fun LauncherScreen(
 
     val anyModalOpen = selectedAppForOptions != null ||
         showSettingsDialog ||
+        showBluetoothQuickMenu ||
         showBackgroundDialog ||
         showDynamicWallpapersDialog ||
         showBrowserUploadDialog ||
@@ -271,11 +278,31 @@ fun LauncherScreen(
         }
     }
 
+    // Auto-collapse 5-day weather forecast card when entering Ambient Mode or opening any dialog/overlay
+    LaunchedEffect(
+        isAmbientMode,
+        anyModalOpen,
+        showAllAppsDrawer,
+        showWatchHistoryOverlay,
+        weather?.dailyForecast.isNullOrEmpty(),
+    ) {
+        if (isAmbientMode ||
+            anyModalOpen ||
+            showAllAppsDrawer ||
+            showWatchHistoryOverlay ||
+            weather?.dailyForecast.isNullOrEmpty()
+        ) {
+            isWeatherForecastExpanded = false
+        }
+    }
+
     // Pressing the Shield remote's Home button dismisses all open dialogs/overlays and returns to the dock
     LaunchedEffect(homePressTick) {
         if (homePressTick > 0L) {
+            isWeatherForecastExpanded = false
             selectedAppForOptions = null
             showSettingsDialog = false
+            showBluetoothQuickMenu = false
             showBackgroundDialog = false
             showDynamicWallpapersDialog = false
             showBrowserUploadDialog = false
@@ -298,7 +325,9 @@ fun LauncherScreen(
             showBackgroundDialog -> showBackgroundDialog = false
             showNotificationAccessGuide -> onDismissNotificationAccessGuide()
             showHiddenAppsDialog -> showHiddenAppsDialog = false
+            showBluetoothQuickMenu -> showBluetoothQuickMenu = false
             showSettingsDialog -> showSettingsDialog = false
+            isWeatherForecastExpanded -> isWeatherForecastExpanded = false
             showAllAppsDrawer -> {
                 showAllAppsDrawer = false
                 focusDockTile()
@@ -334,6 +363,7 @@ fun LauncherScreen(
             isBackgroundVideoMuted = isBackgroundVideoMuted,
             updateState = updateState,
             isAmbientMode = isAmbientMode,
+            isWeatherForecastExpanded = isWeatherForecastExpanded,
             clockAlpha = clockAlpha,
             controlsAlpha = chromeAlpha,
             canFocusControls = !isAmbientMode && !showAllAppsDrawer && !showWatchHistoryOverlay,
@@ -343,10 +373,13 @@ fun LauncherScreen(
                 focusedDockApp = null
                 historyOverlayApp = null
             },
+            onWeatherForecastExpandedChanged = { expanded ->
+                isWeatherForecastExpanded = expanded
+            },
             onUpdateBadgeClick = onInstallUpdate,
             onToggleBackgroundVideoMute = onToggleBackgroundVideoMute,
             onUsbClick = onOpenUsbFileManager,
-            onBluetoothClick = onOpenBluetoothSettings,
+            onBluetoothClick = { showBluetoothQuickMenu = true },
             onNetworkClick = onOpenNetworkSettings,
             onSettingsClick = { showSettingsDialog = true },
             modifier = Modifier
@@ -472,6 +505,8 @@ fun LauncherScreen(
             backgroundSelection = backgroundSelection,
             dynamicWallpaperState = dynamicWallpaperState,
             monochromeDockEnabled = monochromeDockEnabled,
+            adaptiveAccentEnabled = adaptiveAccentEnabled,
+            adaptiveAccentDescription = adaptiveAccentDescription,
             allAppsCount = drawerApps.size,
             hiddenAppsCount = hiddenApps.size,
             mediaHistoryStatus = mediaHistoryStatus,
@@ -480,6 +515,7 @@ fun LauncherScreen(
             onOpenBackgroundPicker = { showBackgroundDialog = true },
             onOpenDynamicWallpapers = { showDynamicWallpapersDialog = true },
             onToggleMonochromeDock = onToggleMonochromeDock,
+            onToggleAdaptiveAccent = onToggleAdaptiveAccent,
             onOpenHiddenApps = { showHiddenAppsDialog = true },
             onOpenNotificationAccess = onOpenNotificationAccess,
             onShowNotificationAccessHelp = onShowNotificationAccessGuide,
@@ -488,6 +524,14 @@ fun LauncherScreen(
             onInstallUpdate = onInstallUpdate,
             onOpenSystemSettings = onOpenSystemSettings,
             onDismiss = { showSettingsDialog = false },
+        )
+    }
+
+    // Quick Bluetooth Audio Menu modal (1-click A2DP connect/disconnect + system settings fallback)
+    if (showBluetoothQuickMenu) {
+        BluetoothQuickMenuDialog(
+            onOpenSystemBluetoothSettings = onOpenBluetoothSettings,
+            onDismiss = { showBluetoothQuickMenu = false },
         )
     }
 

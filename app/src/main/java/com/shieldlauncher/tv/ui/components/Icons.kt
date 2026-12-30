@@ -140,7 +140,7 @@ fun WeatherConditionIcon(
                     lineTo(w * 0.54f, h * 0.78f)
                     lineTo(w * 0.46f, h * 0.94f)
                 }
-                drawPath(path = bolt, color = ShieldColors.AmberPrimary, style = stroke)
+                drawPath(path = bolt, color = tint, style = stroke)
             }
         }
     }

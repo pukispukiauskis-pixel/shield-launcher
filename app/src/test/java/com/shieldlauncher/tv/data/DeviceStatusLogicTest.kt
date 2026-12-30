@@ -176,4 +176,42 @@ class DeviceStatusLogicTest {
         assertFalse(DeviceStatusLogic.hasMountedRemovableStorage(listOf(internalPrimary, unmountedUsb, ejectedUsb)))
         assertTrue(DeviceStatusLogic.hasMountedRemovableStorage(listOf(internalPrimary, mountedUsb)))
     }
+
+    @Test
+    fun bluetoothDeviceSorter_prioritizesAudioAndConnectedDevicesFirst() {
+        val remote = PairedBluetoothDevice(
+            address = "00:01",
+            name = "SHIELD Remote",
+            isAudioDevice = false,
+            connectionState = BtConnectionState.CONNECTED,
+            batteryPercent = 80,
+        )
+        val disconnectedHeadphones = PairedBluetoothDevice(
+            address = "00:02",
+            name = "Sony WH-1000XM5",
+            isAudioDevice = true,
+            connectionState = BtConnectionState.DISCONNECTED,
+        )
+        val connectingSpeaker = PairedBluetoothDevice(
+            address = "00:03",
+            name = "JBL Flip",
+            isAudioDevice = true,
+            connectionState = BtConnectionState.CONNECTING,
+        )
+        val connectedEarbuds = PairedBluetoothDevice(
+            address = "00:04",
+            name = "AirPods Pro",
+            isAudioDevice = true,
+            connectionState = BtConnectionState.CONNECTED,
+            batteryPercent = 92,
+        )
+
+        val sorted = BluetoothDeviceSorter.sortForQuickMenu(
+            listOf(remote, disconnectedHeadphones, connectingSpeaker, connectedEarbuds),
+        )
+        assertEquals(
+            listOf("AirPods Pro", "JBL Flip", "Sony WH-1000XM5", "SHIELD Remote"),
+            sorted.map { it.name },
+        )
+    }
 }

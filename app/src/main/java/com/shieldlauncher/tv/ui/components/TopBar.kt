@@ -8,8 +8,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,11 +56,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shieldlauncher.tv.data.BluetoothStatus
+import com.shieldlauncher.tv.data.DailyForecastDay
 import com.shieldlauncher.tv.data.LithuanianTimeHelper
 import com.shieldlauncher.tv.data.NetworkStatus
 import com.shieldlauncher.tv.data.TopBarDeviceIndicators
 import com.shieldlauncher.tv.data.WeatherInfo
+import com.shieldlauncher.tv.ui.theme.LocalAccentColor
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import com.shieldlauncher.tv.ui.theme.accentBright
+import com.shieldlauncher.tv.ui.theme.accentDarkPillBg
+import com.shieldlauncher.tv.ui.theme.accentFocusedGlass
+import com.shieldlauncher.tv.ui.theme.accentGlow
 import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
 import kotlinx.coroutines.delay
@@ -78,12 +87,14 @@ fun TopBar(
     isBackgroundVideoMuted: Boolean,
     updateState: UpdateUiState,
     isAmbientMode: Boolean,
+    isWeatherForecastExpanded: Boolean,
     clockAlpha: Float,
     controlsAlpha: Float,
     canFocusControls: Boolean,
     settingsFocusRequester: FocusRequester,
     downFocusRequester: FocusRequester?,
     onTopBarFocused: () -> Unit,
+    onWeatherForecastExpandedChanged: (Boolean) -> Unit,
     onUpdateBadgeClick: (ReleaseInfo) -> Unit,
     onToggleBackgroundVideoMute: () -> Unit,
     onUsbClick: () -> Unit,
@@ -157,6 +168,9 @@ fun TopBar(
         )
     }
 
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
+
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -174,7 +188,7 @@ fun TopBar(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.4.sp,
-                    color = ShieldColors.AmberBright.copy(alpha = 0.94f),
+                    color = accentBright.copy(alpha = 0.94f),
                     shadow = textShadow,
                 ),
             )
@@ -216,23 +230,46 @@ fun TopBar(
                             shadow = textShadow,
                         ),
                     )
-                    WeatherConditionIcon(
-                        condition = weather.condition,
-                        size = 14.dp,
+                    WeatherPillButton(
+                        weather = weather,
+                        isExpanded = isWeatherForecastExpanded,
+                        canFocus = canFocusControls && weather.dailyForecast.isNotEmpty(),
+                        downFocusRequester = downFocusRequester,
+                        textShadow = textShadow,
+                        onFocused = onTopBarFocused,
+                        onFocusLost = {
+                            if (isWeatherForecastExpanded) {
+                                onWeatherForecastExpandedChanged(false)
+                            }
+                        },
+                        onClick = {
+                            if (weather.dailyForecast.isNotEmpty()) {
+                                onWeatherForecastExpandedChanged(!isWeatherForecastExpanded)
+                            }
+                        },
                     )
-                    val tempText = if (weather.temperatureCelsius > 0) {
-                        "+${weather.temperatureCelsius}°C"
-                    } else {
-                        "${weather.temperatureCelsius}°C"
-                    }
-                    Text(
-                        text = "${weather.city} $tempText",
-                        style = TextStyle(
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = ShieldColors.TextSecondary,
-                            shadow = textShadow,
-                        ),
+                }
+            }
+
+            // Click-to-expand 5-day OLED weather forecast dropdown card
+            AnimatedVisibility(
+                visible = isWeatherForecastExpanded &&
+                    !weather?.dailyForecast.isNullOrEmpty() &&
+                    !isAmbientMode,
+                enter = fadeIn(tween(180)) + expandVertically(
+                    animationSpec = tween(220),
+                    expandFrom = Alignment.Top,
+                ),
+                exit = fadeOut(tween(140)) + shrinkVertically(
+                    animationSpec = tween(170),
+                    shrinkTowards = Alignment.Top,
+                ),
+            ) {
+                val forecastDays = weather?.dailyForecast.orEmpty()
+                if (forecastDays.isNotEmpty()) {
+                    FiveDayForecastCard(
+                        days = forecastDays,
+                        modifier = Modifier.padding(top = 10.dp),
                     )
                 }
             }
@@ -314,6 +351,186 @@ fun TopBar(
 }
 
 @Composable
+private fun WeatherPillButton(
+    weather: WeatherInfo,
+    isExpanded: Boolean,
+    canFocus: Boolean,
+    downFocusRequester: FocusRequester?,
+    textShadow: Shadow,
+    onFocused: () -> Unit,
+    onFocusLost: () -> Unit,
+    onClick: () -> Unit,
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
+    val accentGlow = accent.accentGlow()
+
+    val scale by animateFloatAsState(
+        targetValue = if (isFocused) 1.05f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "weatherPillScale",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> accent.accentFocusedGlass()
+            isExpanded -> ShieldColors.PillGlass
+            else -> Color.Transparent
+        },
+        label = "weatherPillBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> accent
+            isExpanded -> accent.copy(alpha = 0.55f)
+            else -> Color.Transparent
+        },
+        label = "weatherPillBorder",
+    )
+
+    val tempText = if (weather.temperatureCelsius > 0) {
+        "+${weather.temperatureCelsius}°C"
+    } else {
+        "${weather.temperatureCelsius}°C"
+    }
+    val pillShape = RoundedCornerShape(999.dp)
+
+    Row(
+        modifier = Modifier
+            .scale(scale)
+            .shadow(
+                elevation = if (isFocused) 10.dp else 0.dp,
+                shape = pillShape,
+                ambientColor = if (isFocused) accentGlow else Color.Transparent,
+                spotColor = if (isFocused) accentGlow else Color.Transparent,
+            )
+            .clip(pillShape)
+            .background(bgColor)
+            .border(
+                width = if (isFocused) 1.5.dp else 1.dp,
+                color = borderColor,
+                shape = pillShape,
+            )
+            .focusProperties {
+                this.canFocus = canFocus
+                if (downFocusRequester != null) {
+                    down = downFocusRequester
+                }
+            }
+            .tvFocusableAction(
+                onFocusChange = { focused ->
+                    isFocused = focused
+                    if (focused) {
+                        onFocused()
+                    } else {
+                        onFocusLost()
+                    }
+                },
+                onClick = onClick,
+            )
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        WeatherConditionIcon(
+            condition = weather.condition,
+            tint = accentBright,
+            size = 14.dp,
+        )
+        Text(
+            text = "${weather.city} $tempText",
+            style = TextStyle(
+                fontSize = 12.5.sp,
+                fontWeight = if (isFocused || isExpanded) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isFocused) ShieldColors.TextPrimary else ShieldColors.TextSecondary,
+                shadow = textShadow,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun FiveDayForecastCard(
+    days: List<DailyForecastDay>,
+    modifier: Modifier = Modifier,
+) {
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
+    val cardShape = RoundedCornerShape(16.dp)
+
+    Row(
+        modifier = modifier
+            .shadow(
+                elevation = 16.dp,
+                shape = cardShape,
+                ambientColor = Color.Black,
+                spotColor = Color.Black,
+            )
+            .clip(cardShape)
+            .background(Color(0xEB0D0F16))
+            .border(1.dp, accent.copy(alpha = 0.42f), cardShape)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        days.forEachIndexed { index, day ->
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .width(1.dp)
+                        .height(40.dp)
+                        .background(Color(0x1EFFFFFF)),
+                )
+            }
+            Column(
+                modifier = Modifier.width(64.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = day.shortWeekdayLt,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (index == 0) accentBright else ShieldColors.TextSecondary,
+                    maxLines = 1,
+                )
+                WeatherConditionIcon(
+                    condition = day.condition,
+                    tint = accent,
+                    size = 18.dp,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "${day.maxTempC}°",
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                            color = ShieldColors.TextPrimary,
+                        ),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "/ ${day.minTempC}°",
+                        style = TextStyle(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                            color = ShieldColors.TextMuted,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun UpdatePill(
     state: UpdateUiState,
     focusModifier: Modifier,
@@ -341,17 +558,21 @@ private fun UpdatePill(
     val (label, release) = pillData
 
     var isFocused by remember { mutableStateOf(false) }
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
+    val accentGlow = accent.accentGlow()
+
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.07f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "updatePillScale",
     )
     val bgColor by animateColorAsState(
-        targetValue = if (isFocused) Color(0xD63F220A) else Color(0xA629190A),
+        targetValue = if (isFocused) accent.accentFocusedGlass() else accent.accentDarkPillBg(alpha = 0.68f),
         label = "updatePillBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) ShieldColors.FocusOrange else ShieldColors.AmberPrimary.copy(alpha = 0.85f),
+        targetValue = if (isFocused) accent else accent.copy(alpha = 0.78f),
         label = "updatePillBorder",
     )
 
@@ -363,8 +584,8 @@ private fun UpdatePill(
             .shadow(
                 elevation = if (isFocused) 16.dp else 9.dp,
                 shape = pillShape,
-                ambientColor = ShieldColors.AmberGlow,
-                spotColor = ShieldColors.AmberGlow,
+                ambientColor = accentGlow,
+                spotColor = accentGlow,
             )
             .clip(pillShape)
             .background(bgColor)
@@ -389,13 +610,13 @@ private fun UpdatePill(
             modifier = Modifier
                 .size(7.dp)
                 .clip(CircleShape)
-                .background(ShieldColors.FocusOrange),
+                .background(accent),
         )
         Text(
             text = label,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = ShieldColors.AmberBright,
+            color = accentBright,
         )
     }
 }
@@ -579,6 +800,7 @@ private fun SettingsIconButton(
     onFocused: () -> Unit,
     onClick: () -> Unit,
 ) {
+    val accent = LocalAccentColor.current
     FrostedCircularIconButton(
         focusModifier = focusModifier,
         onFocused = onFocused,
@@ -587,7 +809,7 @@ private fun SettingsIconButton(
         Icon(
             imageVector = Icons.Rounded.Settings,
             contentDescription = "Nustatymai",
-            tint = if (isFocused) ShieldColors.FocusOrange else ShieldColors.TextSecondary,
+            tint = if (isFocused) accent else ShieldColors.TextSecondary,
             modifier = Modifier.size(19.dp),
         )
     }
@@ -601,17 +823,20 @@ private fun FrostedCircularIconButton(
     content: @Composable (isFocused: Boolean) -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val accent = LocalAccentColor.current
+    val accentGlow = accent.accentGlow()
+
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.12f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "iconBtnScale",
     )
     val bgColor by animateColorAsState(
-        targetValue = if (isFocused) ShieldColors.PillGlassFocused else ShieldColors.PillGlass,
+        targetValue = if (isFocused) accent.accentFocusedGlass() else ShieldColors.PillGlass,
         label = "iconBtnBg",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) ShieldColors.FocusOrange else ShieldColors.GlassBorder,
+        targetValue = if (isFocused) accent else ShieldColors.GlassBorder,
         label = "iconBtnBorder",
     )
 
@@ -622,8 +847,8 @@ private fun FrostedCircularIconButton(
             .shadow(
                 elevation = if (isFocused) 14.dp else 3.dp,
                 shape = CircleShape,
-                ambientColor = if (isFocused) ShieldColors.AmberGlow else Color.Black,
-                spotColor = if (isFocused) ShieldColors.AmberGlow else Color.Black,
+                ambientColor = if (isFocused) accentGlow else Color.Black,
+                spotColor = if (isFocused) accentGlow else Color.Black,
             )
             .clip(CircleShape)
             .background(bgColor)

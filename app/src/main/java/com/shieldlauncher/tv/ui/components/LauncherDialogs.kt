@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
@@ -55,15 +56,21 @@ import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.data.BluetoothA2dpQuickController
+import com.shieldlauncher.tv.data.BtConnectionState
 import com.shieldlauncher.tv.data.DynamicWallpaperStorage
 import com.shieldlauncher.tv.data.DynamicWallpaperUiState
+import com.shieldlauncher.tv.data.PairedBluetoothDevice
 import com.shieldlauncher.tv.data.WallpaperCatalog
 import com.shieldlauncher.tv.data.WallpaperEntry
 import com.shieldlauncher.tv.media.MediaHistoryStatus
 import com.shieldlauncher.tv.media.MediaHistoryStore
 import com.shieldlauncher.tv.server.QrCodeGenerator
 import com.shieldlauncher.tv.server.WallpaperUploadServer
+import com.shieldlauncher.tv.ui.theme.LocalAccentColor
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import com.shieldlauncher.tv.ui.theme.accentBright
+import com.shieldlauncher.tv.ui.theme.accentFill
 import com.shieldlauncher.tv.update.ReleaseInfo
 import com.shieldlauncher.tv.update.UpdateUiState
 import kotlinx.coroutines.Dispatchers
@@ -192,6 +199,8 @@ fun LauncherSettingsDialog(
     backgroundSelection: BackgroundSelection,
     dynamicWallpaperState: DynamicWallpaperUiState,
     monochromeDockEnabled: Boolean,
+    adaptiveAccentEnabled: Boolean,
+    adaptiveAccentDescription: String,
     allAppsCount: Int,
     hiddenAppsCount: Int,
     mediaHistoryStatus: MediaHistoryStatus,
@@ -200,6 +209,7 @@ fun LauncherSettingsDialog(
     onOpenBackgroundPicker: () -> Unit,
     onOpenDynamicWallpapers: () -> Unit,
     onToggleMonochromeDock: () -> Unit,
+    onToggleAdaptiveAccent: () -> Unit,
     onOpenHiddenApps: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onShowNotificationAccessHelp: () -> Unit,
@@ -275,6 +285,17 @@ fun LauncherSettingsDialog(
                 },
                 accent = monochromeDockEnabled,
                 onClick = onToggleMonochromeDock,
+            )
+
+            ModalActionRow(
+                label = "Prisitaikanti fokuso spalva",
+                detail = if (adaptiveAccentEnabled) {
+                    "Įjungta · $adaptiveAccentDescription (pagal sezoną ir orus)"
+                } else {
+                    "Išjungta · Klasikinė oranžinė fokuso spalva"
+                },
+                accent = adaptiveAccentEnabled,
+                onClick = onToggleAdaptiveAccent,
             )
 
             ModalActionRow(
@@ -405,6 +426,163 @@ fun LauncherSettingsDialog(
 }
 
 @Composable
+fun BluetoothQuickMenuDialog(
+    onOpenSystemBluetoothSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val controller = remember(context) { BluetoothA2dpQuickController(context) }
+    val state by controller.state.collectAsState()
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
+
+    val firstDeviceFocus = remember { FocusRequester() }
+    val systemSettingsFocus = remember { FocusRequester() }
+
+    DisposableEffect(controller) {
+        controller.start()
+        onDispose { controller.stop() }
+    }
+
+    LaunchedEffect(state.devices.isEmpty()) {
+        val target = if (state.devices.isEmpty()) systemSettingsFocus else firstDeviceFocus
+        runCatching { target.requestFocus() }
+    }
+
+    val audioDevices = remember(state.devices) { state.devices.filter { it.isAudioDevice } }
+    val otherDevices = remember(state.devices) { state.devices.filterNot { it.isAudioDevice } }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = TvDialogProperties,
+    ) {
+        GlassModalSurface(
+            title = "Bluetooth garsas",
+            subtitle = when {
+                !state.bluetoothEnabled -> "Bluetooth šiuo metu išjungtas"
+                !state.hasPermission -> "Reikalingas Bluetooth leidimas – naudokite sistemos nustatymus"
+                audioDevices.isNotEmpty() -> "Paspauskite OK norėdami prijungti arba atjungti ausines / kolonėlę"
+                else -> "Nėra suporuotų garso įrenginių – pridėkite per sistemos nustatymus"
+            },
+            minWidth = 440.dp,
+            maxWidth = 560.dp,
+        ) {
+            val statusMsg = state.statusMessage
+            if (!statusMsg.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0x990A0C12))
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = statusMsg,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = accentBright,
+                    )
+                }
+            }
+
+            if (audioDevices.isNotEmpty()) {
+                SectionMiniLabel("Garso įrenginiai (${audioDevices.size})")
+                audioDevices.forEachIndexed { index, device ->
+                    key("bt_audio_${device.address}") {
+                        BluetoothQuickDeviceRow(
+                            device = device,
+                            focusModifier = if (index == 0) Modifier.focusRequester(firstDeviceFocus) else Modifier,
+                            onClick = {
+                                controller.toggleDeviceConnection(
+                                    item = device,
+                                    onFallbackToSystemSettings = {
+                                        onDismiss()
+                                        onOpenSystemBluetoothSettings()
+                                    },
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (otherDevices.isNotEmpty()) {
+                SectionMiniLabel("Kiti suporuoti įrenginiai (${otherDevices.size})")
+                otherDevices.forEachIndexed { index, device ->
+                    key("bt_other_${device.address}") {
+                        val isFirstOverall = audioDevices.isEmpty() && index == 0
+                        BluetoothQuickDeviceRow(
+                            device = device,
+                            focusModifier = if (isFirstOverall) Modifier.focusRequester(firstDeviceFocus) else Modifier,
+                            onClick = {
+                                onDismiss()
+                                onOpenSystemBluetoothSettings()
+                            },
+                        )
+                    }
+                }
+            }
+
+            SectionMiniLabel("Nustatymai")
+
+            ModalActionRow(
+                label = "Sistemos Bluetooth nustatymai",
+                detail = "Susieti naujas ausines, kolonėles ar pultelius",
+                accent = state.devices.isEmpty(),
+                onClick = {
+                    onDismiss()
+                    onOpenSystemBluetoothSettings()
+                },
+                focusModifier = Modifier.focusRequester(systemSettingsFocus),
+            )
+
+            ModalActionRow(
+                label = "Uždaryti",
+                onClick = onDismiss,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BluetoothQuickDeviceRow(
+    device: PairedBluetoothDevice,
+    focusModifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val isConnected = device.connectionState == BtConnectionState.CONNECTED
+    val isConnecting = device.connectionState == BtConnectionState.CONNECTING
+
+    val stateLabel = when (device.connectionState) {
+        BtConnectionState.CONNECTED -> "Prijungta"
+        BtConnectionState.CONNECTING -> "Jungiamasi..."
+        BtConnectionState.DISCONNECTED -> "Atjungta"
+    }
+    val batterySuffix = device.batteryPercent?.let { " · $it%" }.orEmpty()
+    val actionHint = when {
+        !device.isAudioDevice -> " · Atidaryti nustatymus"
+        isConnected -> " · OK – atjungti"
+        isConnecting -> ""
+        else -> " · OK – prijungti"
+    }
+
+    ModalActionRow(
+        label = device.name,
+        detail = "$stateLabel$batterySuffix$actionHint",
+        accent = isConnected,
+        leadingIndicatorColor = when {
+            isConnected && device.isAudioDevice -> Color(0xFF38BDF8)
+            isConnected -> ShieldColors.OnlineGreen
+            isConnecting -> LocalAccentColor.current
+            else -> null
+        },
+        onClick = onClick,
+        focusModifier = focusModifier,
+    )
+}
+
+@Composable
 fun DynamicWallpapersDialog(
     state: DynamicWallpaperUiState,
     onToggleEnabled: () -> Unit,
@@ -414,6 +592,8 @@ fun DynamicWallpapersDialog(
 ) {
     val firstFocus = remember { FocusRequester() }
     var cityInput by remember(state.cityName) { mutableStateOf(state.cityName) }
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
 
     LaunchedEffect(Unit) {
         runCatching { firstFocus.requestFocus() }
@@ -457,11 +637,11 @@ fun DynamicWallpapersDialog(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = ShieldColors.TextPrimary,
                     unfocusedTextColor = ShieldColors.TextPrimary,
-                    focusedBorderColor = ShieldColors.FocusOrange,
+                    focusedBorderColor = accent,
                     unfocusedBorderColor = ShieldColors.GlassBorder,
                     focusedContainerColor = Color(0x880B0D14),
                     unfocusedContainerColor = Color(0x660B0D14),
-                    cursorColor = ShieldColors.FocusOrange,
+                    cursorColor = accent,
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -518,7 +698,7 @@ fun DynamicWallpapersDialog(
                     text = "Aktyvus fonas: $matchedLabel",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ShieldColors.AmberBright,
+                    color = accentBright,
                 )
             }
 
@@ -685,6 +865,8 @@ fun BrowserUploadDialog(
 
     val status by server.status.collectAsState()
     var qrBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
 
     // Start embedded HTTP server ONLY while this dialog is open, stop immediately on dismiss/background
     DisposableEffect(server, lifecycleOwner) {
@@ -772,7 +954,7 @@ fun BrowserUploadDialog(
                         text = status.url ?: "Ieškomas tinklo adresas…",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = ShieldColors.AmberBright,
+                        color = accentBright,
                     )
                     Text(
                         text = "Nuskenuokite QR kodą telefonu arba suveskite adresą kompiuteryje (tame pačiame Wi-Fi / LAN tinkle). Palaikoma: .mp4, .jpg, .png.",
@@ -800,7 +982,7 @@ fun BrowserUploadDialog(
                                 modifier = Modifier
                                     .fillMaxWidth((pct / 100f).coerceIn(0f, 1f))
                                     .fillMaxHeight()
-                                    .background(ShieldColors.FocusOrange),
+                                    .background(accent),
                             )
                         }
                     }
@@ -881,6 +1063,8 @@ fun NotificationAccessGuideDialog(
     val context = LocalContext.current
     val adbCommand = remember(context) { MediaHistoryStore.adbAllowListenerCommand(context) }
     val firstFocus = remember { FocusRequester() }
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
 
     LaunchedEffect(Unit) {
         runCatching { firstFocus.requestFocus() }
@@ -905,14 +1089,14 @@ fun NotificationAccessGuideDialog(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xB80A0C12))
-                    .border(1.dp, ShieldColors.AmberPrimary.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
                 Text(
                     text = adbCommand,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ShieldColors.AmberBright,
+                    color = accentBright,
                 )
             }
 
@@ -1063,14 +1247,19 @@ private fun ModalActionRow(
     detail: String? = null,
     accent: Boolean = false,
     destructive: Boolean = false,
+    leadingIndicatorColor: Color? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val activeAccent = LocalAccentColor.current
+    val activeAccentFill = activeAccent.accentFill()
+    val activeAccentBright = activeAccent.accentBright()
+
     val bgColor by animateColorAsState(
         targetValue = when {
             isFocused && destructive -> Color(0x55EF4444)
-            isFocused -> Color(0x38FF8C24)
-            accent -> ShieldColors.AmberFill
+            isFocused -> activeAccentFill
+            accent -> activeAccent.copy(alpha = 0.16f)
             destructive -> Color(0x1FEF4444)
             else -> Color(0x18FFFFFF)
         },
@@ -1079,7 +1268,7 @@ private fun ModalActionRow(
     val borderColor by animateColorAsState(
         targetValue = when {
             isFocused && destructive -> Color(0xFFF87171)
-            isFocused -> ShieldColors.FocusOrange
+            isFocused -> activeAccent
             else -> Color.Transparent
         },
         label = "modalRowBorder",
@@ -1100,7 +1289,16 @@ private fun ModalActionRow(
             )
             .padding(horizontal = 15.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (leadingIndicatorColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(leadingIndicatorColor),
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
@@ -1108,7 +1306,7 @@ private fun ModalActionRow(
                 fontWeight = if (isFocused || accent) FontWeight.Medium else FontWeight.Normal,
                 color = when {
                     destructive -> Color(0xFFFCA5A5)
-                    accent && !isFocused -> ShieldColors.AmberBright
+                    accent && !isFocused -> activeAccentBright
                     else -> ShieldColors.TextPrimary
                 },
             )

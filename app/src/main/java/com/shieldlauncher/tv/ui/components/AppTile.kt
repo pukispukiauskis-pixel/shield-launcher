@@ -43,7 +43,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.ui.theme.LocalAccentColor
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import com.shieldlauncher.tv.ui.theme.accentBright
+import com.shieldlauncher.tv.ui.theme.accentDarkPillBg
+import com.shieldlauncher.tv.ui.theme.accentGlow
 
 @Composable
 fun AppTile(
@@ -65,6 +69,9 @@ fun AppTile(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val highlighted = isFocused || isReordering
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
+    val accentGlow = accent.accentGlow()
 
     val scale by animateFloatAsState(
         targetValue = when {
@@ -84,8 +91,8 @@ fun AppTile(
     )
     val borderColor by animateColorAsState(
         targetValue = when {
-            isReordering -> ShieldColors.AmberBright
-            isFocused -> ShieldColors.FocusOrange
+            isReordering -> accentBright
+            isFocused -> accent
             else -> ShieldColors.GlassBorder
         },
         label = "tileBorder",
@@ -129,8 +136,8 @@ fun AppTile(
                 .shadow(
                     elevation = elevation,
                     shape = tileShape,
-                    ambientColor = if (highlighted) ShieldColors.AmberGlow else Color.Black,
-                    spotColor = if (highlighted) ShieldColors.AmberGlow else Color.Black,
+                    ambientColor = if (highlighted) accentGlow else Color.Black,
+                    spotColor = if (highlighted) accentGlow else Color.Black,
                 )
                 .clip(tileShape)
                 .background(ShieldColors.TileSurface)
@@ -211,9 +218,9 @@ fun AppTile(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    ShieldColors.AmberBright.copy(alpha = 0.14f),
+                                    accentBright.copy(alpha = 0.14f),
                                     Color.Transparent,
-                                    ShieldColors.FocusOrange.copy(alpha = 0.10f),
+                                    accent.copy(alpha = 0.10f),
                                 ),
                             ),
                         ),
@@ -226,15 +233,15 @@ fun AppTile(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 5.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xD91A1206))
-                        .border(1.dp, ShieldColors.FocusOrange, RoundedCornerShape(999.dp))
+                        .background(accent.accentDarkPillBg(alpha = 0.85f))
+                        .border(1.dp, accent, RoundedCornerShape(999.dp))
                         .padding(horizontal = 9.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = "◀  Perkelti  ▶",
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = ShieldColors.AmberBright,
+                        color = accentBright,
                     )
                 }
             }

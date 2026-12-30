@@ -29,6 +29,14 @@ class LauncherPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_BACKGROUND_VIDEO_MUTED, muted).apply()
     }
 
+    fun isAdaptiveAccentEnabled(): Boolean {
+        return prefs.getBoolean(KEY_ADAPTIVE_ACCENT, LauncherDefaults.DEFAULT_ADAPTIVE_ACCENT)
+    }
+
+    fun setAdaptiveAccentEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ADAPTIVE_ACCENT, enabled).apply()
+    }
+
     // --- Dynamic Wallpapers (12 months + sunrise/sunset + live Open-Meteo weather) ---
 
     fun isDynamicWallpapersEnabled(): Boolean {
@@ -257,6 +265,7 @@ class LauncherPreferences(context: Context) {
         private const val KEY_WALLPAPER_URI = "wallpaper_uri"
         private const val KEY_MONOCHROME_DOCK = "monochrome_dock"
         private const val KEY_BACKGROUND_VIDEO_MUTED = "background_video_muted"
+        private const val KEY_ADAPTIVE_ACCENT = "adaptive_accent_enabled"
         private const val KEY_DYNAMIC_WALLPAPERS_ENABLED = "dynamic_wallpapers_enabled"
         private const val KEY_DYNAMIC_CITY_NAME = "dynamic_city_name"
         private const val KEY_DYNAMIC_LATITUDE_BITS = "dynamic_latitude_bits"

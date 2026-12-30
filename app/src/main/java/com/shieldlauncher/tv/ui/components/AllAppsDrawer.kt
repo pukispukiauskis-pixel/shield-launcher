@@ -37,7 +37,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.ui.ReorderSession
+import com.shieldlauncher.tv.ui.theme.LocalAccentColor
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import com.shieldlauncher.tv.ui.theme.accentBright
+import com.shieldlauncher.tv.ui.theme.accentDarkPillBg
 import kotlinx.coroutines.delay
 
 const val DRAWER_GRID_COLUMNS = 5
@@ -105,19 +108,21 @@ fun AllAppsDrawerOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val accent = LocalAccentColor.current
+                val accentBright = accent.accentBright()
                 if (reorderSession != null && !reorderSession.isInDock) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0xCC241508))
-                            .border(1.dp, ShieldColors.FocusOrange, RoundedCornerShape(999.dp))
+                            .background(accent.accentDarkPillBg(alpha = 0.82f))
+                            .border(1.dp, accent, RoundedCornerShape(999.dp))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                         Text(
                             text = "Perkėlimas: ${reorderSession.label}  ·  ◀ ▶ ▲ ▼ perkelti  ·  OK išsaugoti  ·  Atgal atšaukti",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
-                            color = ShieldColors.AmberBright,
+                            color = accentBright,
                         )
                     }
                 } else {
@@ -135,7 +140,7 @@ fun AllAppsDrawerOverlay(
                             text = "${apps.size}",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            color = ShieldColors.FocusOrange,
+                            color = accent,
                             modifier = Modifier.padding(bottom = 2.dp),
                         )
                     }

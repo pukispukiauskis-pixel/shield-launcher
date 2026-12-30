@@ -33,7 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shieldlauncher.tv.config.LauncherDefaults
 import com.shieldlauncher.tv.data.AppInfo
+import com.shieldlauncher.tv.ui.theme.LocalAccentColor
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import com.shieldlauncher.tv.ui.theme.accentBright
+import com.shieldlauncher.tv.ui.theme.accentDarkPillBg
 
 /**
  * Compact frosted-glass horizontal bottom dock holding 6 favorite apps.
@@ -58,6 +61,8 @@ fun FavoritesDock(
     modifier: Modifier = Modifier,
 ) {
     val dockShape = RoundedCornerShape(22.dp)
+    val accent = LocalAccentColor.current
+    val accentBright = accent.accentBright()
 
     Column(
         modifier = modifier
@@ -72,8 +77,8 @@ fun FavoritesDock(
                     .align(Alignment.Start)
                     .padding(start = 6.dp, bottom = 6.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xCC241508))
-                    .border(1.dp, ShieldColors.FocusOrange.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                    .background(accent.accentDarkPillBg(alpha = 0.82f))
+                    .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 13.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -81,7 +86,7 @@ fun FavoritesDock(
                     text = "Perkėlimas: $reorderingLabel  ·  ◀ ▶ perkelti  ·  OK išsaugoti  ·  Atgal atšaukti",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ShieldColors.AmberBright,
+                    color = accentBright,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

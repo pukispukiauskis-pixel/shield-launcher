@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.shieldlauncher.tv.config.BackgroundMode
 import com.shieldlauncher.tv.config.BackgroundSelection
 import com.shieldlauncher.tv.config.LauncherDefaults
+import com.shieldlauncher.tv.data.AdaptiveAccentLogic
 import com.shieldlauncher.tv.data.AppInfo
 import com.shieldlauncher.tv.data.BluetoothMonitor
 import com.shieldlauncher.tv.data.BluetoothStatus
@@ -31,6 +33,7 @@ import com.shieldlauncher.tv.data.DeviceStatusMonitor
 import com.shieldlauncher.tv.data.DynamicWallpaperLogic
 import com.shieldlauncher.tv.data.DynamicWallpaperStorage
 import com.shieldlauncher.tv.data.DynamicWallpaperUiState
+import com.shieldlauncher.tv.data.DynamicWeatherTag
 import com.shieldlauncher.tv.data.ExternalWallpaperRef
 import com.shieldlauncher.tv.data.InstalledAppsRepository
 import com.shieldlauncher.tv.data.LauncherPreferences
@@ -85,6 +88,9 @@ class MainActivity : ComponentActivity() {
     private var dynamicWallpaperState by mutableStateOf(DynamicWallpaperUiState())
     private var dynamicRefreshJob: Job? = null
     private var monochromeDockEnabled by mutableStateOf(LauncherDefaults.DEFAULT_MONOCHROME_DOCK)
+    private var adaptiveAccentEnabled by mutableStateOf(LauncherDefaults.DEFAULT_ADAPTIVE_ACCENT)
+    private var currentMonth1To12 by mutableIntStateOf(Calendar.getInstance().get(Calendar.MONTH) + 1)
+    private var currentDynamicWeatherTag by mutableStateOf<DynamicWeatherTag?>(null)
     private var isBackgroundVideoMuted by mutableStateOf(LauncherDefaults.DEFAULT_BACKGROUND_VIDEO_MUTED)
     private var forcePauseVideo by mutableStateOf(false)
     private var weatherInfo by mutableStateOf<WeatherInfo?>(null)
@@ -146,7 +152,11 @@ class MainActivity : ComponentActivity() {
         deviceStatusMonitor = DeviceStatusMonitor(applicationContext)
 
         monochromeDockEnabled = preferences.isMonochromeDockEnabled()
+        adaptiveAccentEnabled = preferences.isAdaptiveAccentEnabled()
         isBackgroundVideoMuted = preferences.isBackgroundVideoMuted()
+        currentDynamicWeatherTag = DynamicWallpaperLogic.mapWmoCodeToWeatherTag(
+            preferences.getCachedDynamicWeather()?.weatherCode,
+        )
         dynamicWallpaperState = DynamicWallpaperUiState(
             enabled = preferences.isDynamicWallpapersEnabled(),
             cityName = preferences.getDynamicCityName(),
@@ -189,8 +199,20 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val updateState by updateManager.state.collectAsState()
+            val effectiveAccentWeather = currentDynamicWeatherTag
+                ?: AdaptiveAccentLogic.mapWeatherConditionToTag(weatherInfo?.condition)
+            val resolvedAccentColor = AdaptiveAccentLogic.resolveAccentColor(
+                enabled = adaptiveAccentEnabled,
+                month1To12 = currentMonth1To12,
+                weather = effectiveAccentWeather,
+            )
+            val adaptiveAccentDescription = AdaptiveAccentLogic.describeActiveAccentLt(
+                enabled = adaptiveAccentEnabled,
+                month1To12 = currentMonth1To12,
+                weather = effectiveAccentWeather,
+            )
 
-            ShieldLauncherTheme {
+            ShieldLauncherTheme(accentColor = resolvedAccentColor) {
                 LauncherScreen(
                     backgroundSelection = backgroundSelection,
                     dynamicWallpaperRef = dynamicWallpaperRef,
@@ -198,6 +220,8 @@ class MainActivity : ComponentActivity() {
                     bundledWallpapers = bundledWallpapers,
                     uploadedWallpapers = uploadedWallpapers,
                     monochromeDockEnabled = monochromeDockEnabled,
+                    adaptiveAccentEnabled = adaptiveAccentEnabled,
+                    adaptiveAccentDescription = adaptiveAccentDescription,
                     isBackgroundVideoMuted = isBackgroundVideoMuted,
                     forcePauseVideo = forcePauseVideo,
                     weather = weatherInfo,
@@ -231,6 +255,7 @@ class MainActivity : ComponentActivity() {
                     onUninstallApp = ::uninstallApp,
                     onOpenAppInfo = ::openAppInfo,
                     onToggleMonochromeDock = ::toggleMonochromeDock,
+                    onToggleAdaptiveAccent = ::toggleAdaptiveAccent,
                     onToggleBackgroundVideoMute = ::toggleBackgroundVideoMute,
                     onSelectBundledWallpaper = { fileName ->
                         selectBackground(
@@ -302,6 +327,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         forcePauseVideo = false
         resumeTick += 1L
+        currentMonth1To12 = Calendar.getInstance().get(Calendar.MONTH) + 1
         recordUserActivity()
         refreshUploadedWallpapers()
         updateManager.resumePendingInstallIfPermitted()
@@ -448,6 +474,12 @@ class MainActivity : ComponentActivity() {
         val next = !monochromeDockEnabled
         monochromeDockEnabled = next
         preferences.setMonochromeDockEnabled(next)
+    }
+
+    private fun toggleAdaptiveAccent() {
+        val next = !adaptiveAccentEnabled
+        adaptiveAccentEnabled = next
+        preferences.setAdaptiveAccentEnabled(next)
     }
 
     private fun toggleBackgroundVideoMute() {
@@ -657,6 +689,8 @@ class MainActivity : ComponentActivity() {
                 localHourOfDay = localHour,
             )
             val weatherTag = DynamicWallpaperLogic.mapWmoCodeToWeatherTag(effectiveSnapshot?.weatherCode)
+            currentMonth1To12 = month1To12
+            currentDynamicWeatherTag = weatherTag
             val stateSummary = DynamicWallpaperLogic.formatStateSummary(month1To12, period, weatherTag)
 
             val matchedFileName = if (scanResult.hasPermission) {

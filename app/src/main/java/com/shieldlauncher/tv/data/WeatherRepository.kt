@@ -7,6 +7,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.DayOfWeek
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 enum class WeatherCondition {
@@ -21,10 +23,20 @@ enum class WeatherCondition {
     THUNDERSTORM,
 }
 
+data class DailyForecastDay(
+    val isoDate: String,
+    val shortWeekdayLt: String,
+    val weatherCode: Int,
+    val condition: WeatherCondition,
+    val maxTempC: Int,
+    val minTempC: Int,
+)
+
 data class WeatherInfo(
     val city: String,
     val temperatureCelsius: Int,
     val condition: WeatherCondition,
+    val dailyForecast: List<DailyForecastDay> = emptyList(),
 )
 
 data class GeocodedCity(
@@ -62,7 +74,55 @@ object OpenMeteoParser {
             city = city,
             temperatureCelsius = temp.roundToInt(),
             condition = mapWmoCode(code, isDay),
+            dailyForecast = parseDailyForecast(jsonBody),
         )
+    }
+
+    fun parseDailyForecast(jsonBody: String, maxDays: Int = 5): List<DailyForecastDay> {
+        val root = runCatching { JSONObject(jsonBody) }.getOrNull() ?: return emptyList()
+        val daily = root.optJSONObject("daily") ?: return emptyList()
+        val times = daily.optJSONArray("time") ?: return emptyList()
+        val codes = daily.optJSONArray("weather_code") ?: return emptyList()
+        val maxTemps = daily.optJSONArray("temperature_2m_max") ?: return emptyList()
+        val minTemps = daily.optJSONArray("temperature_2m_min") ?: return emptyList()
+
+        val count = minOf(maxDays, times.length(), codes.length(), maxTemps.length(), minTemps.length())
+        if (count <= 0) return emptyList()
+
+        val result = ArrayList<DailyForecastDay>(count)
+        for (i in 0 until count) {
+            val isoDate = times.optString(i, "").trim()
+            if (isoDate.isEmpty()) continue
+            val maxVal = maxTemps.optDouble(i, Double.NaN)
+            val minVal = minTemps.optDouble(i, Double.NaN)
+            if (maxVal.isNaN() || minVal.isNaN()) continue
+            val wmoCode = codes.optInt(i, 0)
+            result.add(
+                DailyForecastDay(
+                    isoDate = isoDate,
+                    shortWeekdayLt = shortWeekdayFromIsoDate(isoDate),
+                    weatherCode = wmoCode,
+                    condition = mapWmoCode(wmoCode, isDay = true),
+                    maxTempC = maxVal.roundToInt(),
+                    minTempC = minVal.roundToInt(),
+                ),
+            )
+        }
+        return result
+    }
+
+    fun shortWeekdayFromIsoDate(isoDate: String): String {
+        val dayOfWeek = runCatching { LocalDate.parse(isoDate).dayOfWeek }.getOrNull()
+            ?: return isoDate.takeLast(2)
+        return when (dayOfWeek) {
+            DayOfWeek.MONDAY -> "Pir"
+            DayOfWeek.TUESDAY -> "Ant"
+            DayOfWeek.WEDNESDAY -> "Tre"
+            DayOfWeek.THURSDAY -> "Ket"
+            DayOfWeek.FRIDAY -> "Pen"
+            DayOfWeek.SATURDAY -> "Šeš"
+            DayOfWeek.SUNDAY -> "Sek"
+        }
     }
 
     fun parseDynamicWeather(
@@ -132,6 +192,8 @@ class WeatherRepository {
             append("?latitude=$latitude")
             append("&longitude=$longitude")
             append("&current=temperature_2m,weather_code,is_day")
+            append("&daily=weather_code,temperature_2m_max,temperature_2m_min")
+            append("&forecast_days=5")
             append("&timezone=auto")
         }
 

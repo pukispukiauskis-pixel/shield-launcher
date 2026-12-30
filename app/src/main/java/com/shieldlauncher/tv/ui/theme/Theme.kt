@@ -1,10 +1,16 @@
 package com.shieldlauncher.tv.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -85,11 +91,30 @@ private val ShieldTypography = Typography(
     ),
 )
 
+val LocalAccentColor = compositionLocalOf { ShieldColors.FocusOrange }
+
+fun Color.accentGlow(): Color = copy(alpha = 0.62f)
+fun Color.accentFill(): Color = copy(alpha = 0.22f)
+fun Color.accentBright(): Color = lerp(this, Color.White, 0.42f)
+fun Color.accentFocusedGlass(): Color = lerp(Color(0xFF14161E), this, 0.24f).copy(alpha = 0.78f)
+fun Color.accentDarkPillBg(alpha: Float = 0.80f): Color = lerp(Color(0xFF0E1016), this, 0.16f).copy(alpha = alpha)
+
 @Composable
-fun ShieldLauncherTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = ShieldDarkColorScheme,
-        typography = ShieldTypography,
-        content = content,
+fun ShieldLauncherTheme(
+    accentColor: Color = ShieldColors.FocusOrange,
+    content: @Composable () -> Unit,
+) {
+    val animatedAccent by animateColorAsState(
+        targetValue = accentColor,
+        animationSpec = tween(durationMillis = 700),
+        label = "adaptiveAccentColor",
     )
+
+    CompositionLocalProvider(LocalAccentColor provides animatedAccent) {
+        MaterialTheme(
+            colorScheme = ShieldDarkColorScheme.copy(primary = animatedAccent),
+            typography = ShieldTypography,
+            content = content,
+        )
+    }
 }

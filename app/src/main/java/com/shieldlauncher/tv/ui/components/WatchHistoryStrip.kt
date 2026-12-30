@@ -55,7 +55,9 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.shieldlauncher.tv.media.MediaHistoryItem
+import com.shieldlauncher.tv.ui.theme.LocalAccentColor
 import com.shieldlauncher.tv.ui.theme.ShieldColors
+import com.shieldlauncher.tv.ui.theme.accentGlow
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -89,6 +91,7 @@ fun WatchHistoryStrip(
         modifier = modifier.fillMaxWidth(),
     ) {
         val stripShape = RoundedCornerShape(22.dp)
+        val accent = LocalAccentColor.current
 
         Column(
             modifier = Modifier
@@ -120,7 +123,7 @@ fun WatchHistoryStrip(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(ShieldColors.FocusOrange),
+                            .background(accent),
                     )
                     Text(
                         text = if (appLabel.isNotBlank()) "Tęsti žiūrėjimą · $appLabel" else "Tęsti žiūrėjimą",
@@ -182,6 +185,8 @@ private fun WatchHistoryPosterCard(
 ) {
     val context = LocalContext.current
     var isFocused by remember { mutableStateOf(false) }
+    val accent = LocalAccentColor.current
+    val accentGlow = accent.accentGlow()
 
     val scale by animateFloatAsState(
         targetValue = if (isFocused) 1.07f else 1f,
@@ -196,7 +201,7 @@ private fun WatchHistoryPosterCard(
         label = "historyCardElevation",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isFocused) ShieldColors.FocusOrange else ShieldColors.GlassBorder,
+        targetValue = if (isFocused) accent else ShieldColors.GlassBorder,
         label = "historyCardBorder",
     )
 
@@ -216,8 +221,8 @@ private fun WatchHistoryPosterCard(
             .shadow(
                 elevation = elevation,
                 shape = cardShape,
-                ambientColor = if (isFocused) ShieldColors.AmberGlow else Color.Black,
-                spotColor = if (isFocused) ShieldColors.AmberGlow else Color.Black,
+                ambientColor = if (isFocused) accentGlow else Color.Black,
+                spotColor = if (isFocused) accentGlow else Color.Black,
             )
             .clip(cardShape)
             .background(Color(0xFF161923))
